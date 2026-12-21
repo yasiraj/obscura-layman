@@ -1,0 +1,648 @@
+.objects {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: #121922;
+  container-type: inline-size;
+}
+.objects-head {
+  height: 56px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 0 14px 0 18px;
+  flex: none;
+}
+.objects-head h1,
+.objects-head h1 svg,
+.obj-head-btns,
+.object-nav button,
+.table-actions,
+.table-name,
+.records-footer,
+.brief-title,
+.brief-meta,
+.brief-time,
+.briefing h2,
+.brief-pins,
+.tag-link,
+.task-item,
+.brief-note > div,
+.brief-alert,
+.overview-link > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.objects-head h1 {
+  font-size: 15px;
+  font-weight: 580;
+  letter-spacing: -0.2px;
+  white-space: nowrap;
+}
+.objects-head h1 svg {
+  color: var(--blue);
+}
+.objects-head .search-box {
+  max-width: 420px;
+}
+.obj-head-btns {
+  margin-left: auto;
+}
+.obj-layout {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.object-nav {
+  width: 192px;
+  flex: none;
+  border-right: 1px solid var(--border);
+  background: var(--panel);
+  padding: 7px;
+}
+.object-nav .mini-heading {
+  margin: 5px 0;
+}
+.object-nav button {
+  width: 100%;
+  padding: 9px 11px;
+  border-radius: 3px;
+  gap: 10px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #c6d0dc;
+}
+.object-nav small {
+  font: 11px var(--mono);
+  margin-left: auto;
+  color: var(--muted);
+}
+.object-nav button.sep {
+  margin-top: 12px;
+}
+.object-nav button:hover {
+  background: var(--hover);
+}
+.object-nav button.chosen {
+  background: #213c59;
+  color: #92c7ff;
+}
+.object-nav button.chosen small {
+  color: #92c7ff;
+}
+.record-browser {
+  min-width: 0;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+.table-actions {
+  padding: 9px 14px;
+  min-height: 46px;
+  flex: none;
+  background: #161d25;
+  border-bottom: 1px solid var(--border);
+  position: relative;
+  z-index: 3;
+}
+.table-actions strong {
+  font-size: 12.5px;
+  font-weight: 560;
+}
+.table-actions .btn {
+  height: 27px;
+  min-height: 27px;
+  padding: 3px 9px;
+  font-size: 11px;
+}
+.table-scroll {
+  flex: 1;
+}
+.table-scroll table {
+  width: 100%;
+  border-spacing: 0;
+  border-collapse: separate;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.table-scroll th,
+.table-scroll td {
+  padding: 0 11px;
+  border-bottom: 1px solid #2a3440;
+}
+.table-scroll th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #202934;
+  color: #adc1d2;
+  font-weight: 540;
+  font-size: 11.5px;
+}
+.table-scroll th button {
+  height: 35px;
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  width: 100%;
+}
+.table-scroll th button svg {
+  color: #75879a;
+}
+.table-scroll th button:hover,
+.table-scroll th[aria-sort='ascending'] button,
+.table-scroll th[aria-sort='descending'] button {
+  color: var(--blue);
+}
+.table-scroll td {
+  height: 40px;
+  color: #becbd7;
+}
+.table-scroll td.mono {
+  font-size: 11px;
+}
+.table-scroll td:first-child,
+.table-scroll th:first-child {
+  padding: 0 1px 0 13px;
+  width: 30px;
+}
+.table-scroll input {
+  vertical-align: middle;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  cursor: pointer;
+}
+.table-scroll tbody tr {
+  cursor: pointer;
+}
+.table-scroll tbody tr:nth-child(even) {
+  background: #161d25;
+}
+.table-scroll tbody tr.checked {
+  background: #1c2d40;
+}
+.table-scroll tbody tr:hover {
+  background: #223244;
+}
+.table-scroll tbody tr[aria-selected='true'] {
+  background: #1c3c5a;
+}
+.table-scroll tbody tr[aria-selected='true'] > :first-child {
+  /* On the cell: WebKit does not paint a box shadow on a table row. */
+  box-shadow: inset 3px 0 #509ff3;
+}
+.table-name {
+  font-size: 12.5px;
+  font-weight: 510;
+  color: var(--fg);
+  height: 39px;
+}
+.table-row-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+.table-scroll .status-dot {
+  margin-right: 6px;
+}
+.records-footer {
+  justify-content: space-between;
+  color: var(--muted);
+  border-top: 1px solid var(--border);
+  height: 32px;
+  padding: 0 15px;
+  background: var(--panel);
+  font-size: 11px;
+}
+@container (max-width:1000px) {
+  .obj-layout {
+    flex-direction: column;
+  }
+  .object-nav {
+    display: flex;
+    width: 100%;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+    gap: 4px;
+    padding: 7px;
+  }
+  .object-nav .mini-heading {
+    display: none;
+  }
+  .object-nav button {
+    width: auto;
+    white-space: nowrap;
+    padding: 6px 9px;
+    gap: 6px;
+  }
+  .object-nav button.sep {
+    margin: 0;
+  }
+  .object-nav small {
+    font-size: 10px;
+  }
+  .record-browser {
+    min-height: 0;
+  }
+  .obj-head-btns .btn span {
+    display: none;
+  }
+  .objects-head {
+    gap: 10px;
+  }
+}
+@container (max-width:640px) {
+  .objects-head {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 7px;
+    height: auto;
+    padding: 10px 11px;
+  }
+  .objects-head .search-box {
+    grid-column: 1/-1;
+    grid-row: 2;
+    max-width: none;
+  }
+  .obj-head-btns .btn {
+    padding: 6px 9px;
+  }
+  .object-nav button {
+    font-size: 11.5px;
+  }
+  .records-footer {
+    font-size: 10px;
+  }
+  .table-scroll td {
+    height: 44px;
+  }
+  .table-actions {
+    padding: 8px 12px;
+    min-height: 43px;
+  }
+  .table-scroll th,
+  .table-scroll td {
+    padding-inline: 9px;
+  }
+}
+.briefing {
+  height: 100%;
+  background: #121820;
+  container-type: inline-size;
+}
+.brief-wrap {
+  max-width: 1170px;
+  margin: auto;
+  padding: 27px 32px 50px;
+}
+.brief-title {
+  justify-content: space-between;
+}
+.brief-meta {
+  color: #a6b5c6;
+  font-size: 12px;
+}
+.brief-meta span {
+  color: #516171;
+}
+.briefing h1 {
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.6px;
+  margin-top: 12px;
+}
+.brief-time {
+  font-size: 12px;
+  color: #a5b7c8;
+  margin-top: 6px;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.brief-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1.8fr) minmax(285px, 1fr);
+  gap: 21px;
+  margin-top: 24px;
+}
+.brief-cols section {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  margin-bottom: 16px;
+  overflow: hidden;
+}
+.brief-cols h2 {
+  padding: 13px 17px;
+  font-size: 13px;
+  font-weight: 590;
+  background: var(--panel-2);
+  border-bottom: 1px solid var(--border);
+}
+.brief-cols h2 > svg {
+  color: #8fb3d9;
+}
+.sit-text {
+  font-size: 13px;
+  line-height: 1.72;
+  color: #d0dbe6;
+  padding: 17px 18px;
+}
+.sit-text p + p {
+  margin-top: 10px;
+}
+.brief-pins {
+  flex-wrap: wrap;
+  padding: 0 17px 17px;
+}
+.tag-link {
+  gap: 7px;
+  font-size: 11.5px;
+  border: 1px solid #36424f;
+  border-radius: 3px;
+  background: #202b36;
+  color: #c5d5e3;
+  padding: 5px 8px;
+}
+.tag-link:hover {
+  border-color: #5997ca;
+}
+.task-item,
+.brief-note,
+.brief-alert {
+  padding: 13px 17px;
+  border-bottom: 1px solid var(--line);
+  gap: 11px;
+  width: 100%;
+}
+.task-item:last-child,
+.brief-note:last-child {
+  border-bottom: none;
+}
+.task-item .task-checkbox {
+  color: var(--muted);
+  padding: 3px 0;
+  align-self: flex-start;
+}
+.task-item > .icon-btn,
+.brief-note button,
+.brief-alert > svg {
+  margin-left: auto;
+  color: var(--quiet);
+}
+.task-item > div,
+.brief-alert > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.task-item > div strong,
+.brief-alert > div strong {
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.task-item > div small,
+.brief-alert > div small,
+.brief-note > div {
+  font-size: 11px;
+  color: var(--muted);
+}
+.task-item .text-link {
+  font-size: 11px;
+  font-weight: 450;
+}
+.task-item.done strong {
+  text-decoration: line-through;
+  color: var(--quiet);
+}
+.task-item.done .task-checkbox {
+  color: var(--green);
+}
+.task-meter {
+  height: 2px;
+  background: var(--border);
+}
+.task-meter > div {
+  height: 100%;
+  background: #3cb494;
+  transition: width 0.2s;
+}
+.brief-alert:hover {
+  background: var(--hover);
+}
+.brief-side section > .text-btn {
+  padding: 12px 17px;
+}
+.brief-empty {
+  padding: 17px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.brief-note {
+  padding: 10px 17px 15px;
+}
+.brief-note p {
+  font-size: 13px;
+  color: var(--fg);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.overview-link {
+  display: block;
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  aspect-ratio: 2.15;
+  border-radius: 4px;
+  border: 1px solid #43505e;
+  margin-bottom: 16px;
+}
+.overview-link img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.overview-link > span {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 18px 13px 10px;
+  background: linear-gradient(transparent, #07121e);
+  font-size: 12px;
+}
+.overview-link > span svg:last-child {
+  margin-left: auto;
+}
+.overview-link:hover {
+  border-color: var(--blue);
+}
+.context-point {
+  position: absolute;
+  transform: translate(-5px, -50%);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  text-shadow: 0 1px 4px #000;
+  font-size: 11px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.context-point > div {
+  height: 10px;
+  width: 10px;
+  background: #48adff;
+  box-shadow: 0 0 0 6px #3db5ff38;
+  border: 1px solid #b8e5ff;
+  border-radius: 50%;
+}
+@container (max-width:860px) {
+  .brief-cols {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .brief-wrap {
+    padding: 18px;
+  }
+}
+@container (max-width:540px) {
+  .brief-wrap {
+    padding: 14px 11px;
+  }
+  .brief-meta {
+    font-size: 11px;
+    gap: 5px;
+  }
+  .briefing h1 {
+    font-size: 22px;
+  }
+  .brief-time {
+    font-size: 11px;
+    gap: 5px;
+  }
+  .brief-cols {
+    margin-top: 15px;
+  }
+  .brief-cols h2 {
+    padding: 12px;
+  }
+  .sit-text {
+    padding: 13px;
+  }
+  .brief-title .btn {
+    padding: 5px 7px;
+  }
+  .brief-meta span {
+    display: none;
+  }
+  .brief-pins {
+    padding-left: 12px;
+  }
+  .brief-cols h2 button {
+    font-size: 11px;
+  }
+  .task-item {
+    padding: 11px;
+  }
+  .brief-title .popup {
+    max-width: 82vw;
+  }
+}
+@media print {
+  :root {
+    color-scheme: light;
+  }
+  html,
+  body,
+  #root,
+  .shell,
+  .work,
+  .canvas-host,
+  .briefing {
+    height: auto !important;
+    overflow: visible !important;
+    display: block !important;
+    background: white !important;
+    position: static !important;
+  }
+  .topbar,
+  .playback,
+  .status,
+  .mobile-nav,
+  .briefing .pop,
+  .briefing .text-btn,
+  .briefing .icon-btn,
+  .overview-link {
+    display: none !important;
+  }
+  .briefing * {
+    color: #141721 !important;
+    border-color: #ccc !important;
+    background: white !important;
+    box-shadow: none !important;
+  }
+  .brief-wrap {
+    padding: 0 !important;
+  }
+  .brief-cols {
+    display: block;
+    margin-top: 14px;
+  }
+  .brief-cols section {
+    margin-bottom: 12px;
+    overflow: visible;
+  }
+  .brief-cols h2 {
+    padding: 9px 12px;
+    break-after: avoid;
+  }
+  .briefing h1 {
+    margin-top: 7px;
+  }
+  .sit-text {
+    line-height: 1.45;
+    padding: 11px 12px;
+  }
+  .sit-text p + p {
+    margin-top: 6px;
+  }
+  .brief-pins {
+    padding: 0 12px 11px;
+  }
+  .brief-empty,
+  .task-item,
+  .brief-note,
+  .brief-alert {
+    padding: 8px 12px;
+    break-inside: avoid;
+  }
+  .brief-note > div {
+    break-after: avoid;
+  }
+  .task-item > div,
+  .brief-alert > div {
+    gap: 2px;
+  }
+  .brief-alert > svg,
+  .brief-pins .tag-link svg:last-child,
+  .task-meter,
+  .toast {
+    display: none !important;
+  }
+  .briefing .tag-link {
+    padding: 4px 7px;
+  }
+  .briefing .status-dot {
+    border: 1px solid #5e6877 !important;
+  }
+  .briefing .critical {
+    background: #222 !important;
+    print-color-adjust: exact;
+  }
+}

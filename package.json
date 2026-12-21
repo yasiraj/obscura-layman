@@ -1,0 +1,53 @@
+{
+  "name": "obscura-layman",
+  "version": "1.1.0",
+  "private": true,
+  "description": "An offline desktop simulation of a fictional maritime exercise, with a live map, 3D sensor views, link graph and timeline.",
+  "license": "MIT",
+  "homepage": "https://obscuralayman.vercel.app",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yasiraj/obscura-layman.git"
+  },
+  "bugs": {
+    "url": "https://github.com/yasiraj/obscura-layman/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build && node --import tsx scripts/recordings.mjs",
+    "preview": "vite preview",
+    "test": "node --import tsx --test tests/*.test.mjs",
+    "test:browser": "node --test --test-skip-pattern=\"small screens\" --test-concurrency=1 tests/browser.mjs tests/navigation.mjs tests/graph-path.mjs tests/workspace.mjs tests/imagery.mjs tests/range.mjs",
+    "render": "node --import tsx work/video/render.mjs && node --import tsx work/video/compare.mjs && node work/video/drill.mjs",
+    "test:package": "node tests/package.mjs",
+    "verify:media": "node --import tsx scripts/verify-recordings.mjs",
+    "package": "npm run build && npm run verify:media && node scripts/package.mjs",
+    "format": "prettier --write src scripts tests work/video/*.mjs work/video/*.ts work/shots.mjs vite.config.ts",
+    "format:check": "prettier --check src scripts tests work/video/*.mjs work/video/*.ts work/shots.mjs vite.config.ts"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.3.2",
+    "@fontsource/ibm-plex-mono": "^5.3.2",
+    "lucide-react": "^1.94.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.187.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "esbuild": "^0.28.2",
+    "playwright": "^1.66.1",
+    "prettier": "^3.10.3",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
+    "vite-plugin-singlefile": "^2.3.4"
+  }
+}

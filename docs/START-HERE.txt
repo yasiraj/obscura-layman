@@ -1,0 +1,50 @@
+OBSCURA LAYMAN
+Operation Breakwater   /   Fictional Republic of Asteria   /   18 June 2026
+
+Extract the whole folder, then open index.html in a desktop browser.
+Keep recordings beside index.html. No installation, login or server is needed.
+For 3D, use a browser with WebGL 2 and graphics acceleration enabled.
+The five MP4 files can also be opened directly in a video player.
+
+START WITH THE SHIP
+On Map, select MV Meridian and click View footage. Angles under Flight
+geometry shows the aircraft, drone camera and satellite together.
+Select a small view to bring it to the front. Click the picture-in-picture
+icon to pin that camera to the map. Drag its title to move it.
+
+Under Imagery, choose Recordings, then Compare, for the three synchronized
+views of the same crossing. Pause, use the left and right arrows to step a
+frame, and choose Open moment in 3D or Show on map. In Recordings, keys
+1 to 3 pick a camera. Press 4 to compare or Home and End to jump to the
+first and last frames. Shift and an arrow steps a full second.
+
+TRY RANGE 04
+Select Range, then Watch example. Try this marker opens the same R-02
+exercise in 3D. The six stages on the right lead through the drill. Fire
+animates a virtual light pulse. Review the replay or save the assessment
+and export it as JSON. In Run history, open a saved assessment and select
+an event to jump to that moment. Replay at full, half or quarter speed.
+Abort run clears an unfinished attempt.
+
+EXPLORE THE WORKSPACE
+Use / to search, ? for shortcuts, Space to pause the clock, F for focus and
+Esc to leave a focused view. In Graph, select an object and press T to
+find a path to a second object. The numbered steps show each link. Undo
+returns to your previous view. Objects exports CSV. Timeline lets you
+seek to an event. Briefing collects tasks and notes for print or export.
+
+MOVE OR RECOVER YOUR WORK
+Before moving the app, changing browsers or clearing browser storage,
+open Operation Breakwater > Workspace backup > Save backup. On another
+desktop, choose the JSON file, review the changes, then Restore backup.
+The map opens paused at the saved time. To undo a restore before reloading,
+open Workspace backup > Review previous workspace > Undo restore.
+Range assessments are stored separately. Export them from Run history.
+
+This independent simulation uses fictional records, altered geography
+and computer-generated footage. The exercise clock is simulated. There
+are no real sensors, vehicle controls, weapons interfaces or live feeds.
+The range has three uncrewed props and no connection to the map registry.
+
+See NOTICES.txt for data and software credits.
+Source code and updates: https://github.com/yasiraj/obscura-layman

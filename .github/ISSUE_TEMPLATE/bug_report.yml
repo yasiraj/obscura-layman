@@ -1,0 +1,38 @@
+name: Bug report
+description: Report something that does not work as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Include what you expected instead. Screenshots help.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Map
+        2. Select MV Meridian
+        3. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: version
+    attributes:
+      label: Where did you see it?
+      options:
+        - Web demo
+        - Mac app
+        - Downloaded or local build
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Browser and operating system
+      placeholder: Chrome 143 on macOS 26
+    validations:
+      required: true

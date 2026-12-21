@@ -1,0 +1,195 @@
+import AppKit
+import WebKit
+
+@MainActor
+final class BreakwaterController: NSObject, NSApplicationDelegate, NSWindowDelegate,
+    WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandlerWithReply {
+    static let appName = "Obscura Layman"
+    static let sections = [
+        ("map", "Map"), ("imagery", "Imagery"), ("range", "Range"),
+        ("graph", "Graph"), ("objects", "Objects"), ("timeline", "Timeline"),
+        ("briefing", "Briefing")
+    ]
+    static let sources: Set<String> = [
+        "https://registry.opendata.aws/sentinel-2-l2a-cogs/",
+        "https://registry.opendata.aws/terrain-tiles/"
+    ]
+    let root: URL
+    var entry: URL { root.appendingPathComponent("index.html") }
+    let defaults: UserDefaults
+    let store: WKWebsiteDataStore
+    let panels: PanelProvider
+    private(set) var window: NSWindow!
+    private(set) var web: WKWebView!
+    private(set) var section = ""
+    private(set) var dialogOpen = false
+    private(set) var focused = false
+    private var lastFailure = Date.distantPast
+    private var readiness: DispatchWorkItem?
+
+    init(root: URL = Bundle.main.resourceURL!.appendingPathComponent("Web"),
+         defaults: UserDefaults = .standard,
+         store: WKWebsiteDataStore? = nil,
+         panels: PanelProvider? = nil) {
+        self.root = root
+        self.defaults = defaults
+        self.store = store ?? .default()
+        self.panels = panels ?? MacPanels()
+        super.init()
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.appearance = NSAppearance(named: .darkAqua)
+        NSWindow.allowsAutomaticWindowTabbing = false
+        configureWindow()
+        configureMenus()
+        loadApp()
+        showWindow()
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func configureWindow() {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = store
+        config.mediaTypesRequiringUserActionForPlayback = []
+        config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "breakwater")
+        let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let size = NSSize(width: min(1720, max(1024, visible.width - 54)),
+                          height: min(1120, max(620, visible.height - 76)))
+        let frame = NSRect(origin: .zero, size: size)
+        window = NSWindow(contentRect: frame, styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                          backing: .buffered, defer: false)
+        window.title = Self.appName
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
+        window.contentMinSize = NSSize(width: 1024, height: min(640, size.height))
+        window.isReleasedWhenClosed = false
+        window.collectionBehavior = [.fullScreenPrimary]
+        window.delegate = self
+        window.backgroundColor = NSColor(srgbRed: 0.072, green: 0.094, blue: 0.122, alpha: 1)
+        window.center()
+        if defaults === UserDefaults.standard {
+            window.setFrameAutosaveName("BreakwaterMain")
+        }
+        web = WKWebView(frame: frame, configuration: config)
+        web.navigationDelegate = self
+        web.uiDelegate = self
+        web.underPageBackgroundColor = window.backgroundColor
+        web.allowsBackForwardNavigationGestures = false
+        web.autoresizingMask = [.width, .height]
+        window.contentView = web
+        window.initialFirstResponder = web
+    }
+
+    func showWindow() {
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
+        if window.firstResponder === window { window.makeFirstResponder(web) }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showWindow()
+        return false
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        readiness?.cancel()
+        web?.configuration.userContentController.removeScriptMessageHandler(forName: "breakwater", contentWorld: .page)
+    }
+
+    // Only navigate within the embedded entry page. Local charts and MP4s
+    // are read-only resources. Only the two attribution links leave the app.
+    func localPage(_ url: URL?) -> Bool {
+        guard let url, url.isFileURL else { return false }
+        return url.standardizedFileURL.path == entry.standardizedFileURL.path
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
+        let url = action.request.url
+        if localPage(url), action.targetFrame?.isMainFrame == true {
+            decisionHandler(.allow)
+            return
+        }
+        if action.navigationType == .linkActivated, let url, Self.sources.contains(url.absoluteString) {
+            NSWorkspace.shared.open(url)
+        }
+        decisionHandler(.cancel)
+    }
+
+    func loadApp() {
+        readiness?.cancel()
+        guard FileManager.default.isReadableFile(atPath: entry.path) else {
+            recover("The application is missing its workspace. Reinstall the complete app bundle.")
+            return
+        }
+        section = ""
+        var url = entry
+        if let route = defaults.string(forKey: "LastWorkspace"), validRoute(route) {
+            var components = URLComponents(url: entry, resolvingAgainstBaseURL: false)
+            components?.fragment = route
+            url = components?.url ?? entry
+        }
+        web.loadFileURL(url, allowingReadAccessTo: root)
+        let timer = DispatchWorkItem { [weak self] in
+            guard let self, self.section.isEmpty else { return }
+            self.recover("WebKit did not finish opening the workspace.")
+        }
+        readiness = timer
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: timer)
+    }
+
+    func validRoute(_ route: String) -> Bool {
+        let parts = route.components(separatedBy: "/")
+        return parts.count == 2 && Self.sections.contains { $0.0 == parts[0] } &&
+            parts[1].range(of: "^(none|[A-Z]{3}-[0-9]{3})$", options: .regularExpression) != nil
+    }
+
+    func handleState(_ body: [String: Any]) -> Bool {
+        guard let view = body["view"] as? String, let id = body["id"] as? String,
+              let title = Self.sections.first(where: { $0.0 == view })?.1,
+              validRoute(view + "/" + id) else { return false }
+        readiness?.cancel()
+        section = view
+        dialogOpen = body["modal"] as? Bool ?? false
+        focused = body["focus"] as? Bool ?? false
+        defaults.set(view + "/" + id, forKey: "LastWorkspace")
+        window.title = Self.appName + " — " + title
+        return true
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        if Date().timeIntervalSince(lastFailure) < 60 {
+            recover("WebKit closed unexpectedly more than once.")
+        } else {
+            lastFailure = Date()
+            loadApp()
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        navigationFailed(error)
+    }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        navigationFailed(error)
+    }
+    private func navigationFailed(_ error: Error) {
+        if (error as NSError).code != NSURLErrorCancelled { recover(error.localizedDescription) }
+    }
+    private func recover(_ explanation: String) {
+        readiness?.cancel()
+        guard window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = "Could not open Obscura Layman"
+        alert.informativeText = explanation
+        alert.addButton(withTitle: "Try Again")
+        alert.addButton(withTitle: "Quit")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            if response == .alertFirstButtonReturn { self?.loadApp() }
+            else { NSApp.terminate(nil) }
+        }
+    }
+}

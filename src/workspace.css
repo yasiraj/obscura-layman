@@ -1,0 +1,82 @@
+.backup-body {
+  padding: 18px;
+  display: grid;
+  gap: 12px;
+  font-size: 12px;
+  line-height: 1.55;
+}
+.backup-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.backup-heading > svg {
+  color: #80bfff;
+  flex: none;
+}
+.backup-heading div {
+  min-width: 0;
+}
+.backup-heading strong {
+  display: block;
+  font-weight: 590;
+  font-size: 13.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.backup-heading small {
+  display: flex;
+  gap: 7px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.backup-body table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.backup-body td,
+.backup-body th {
+  border-bottom: 1px solid var(--line);
+  padding: 6px 10px;
+  text-align: right;
+}
+.backup-body tbody th {
+  font-weight: 420;
+  color: #bfccdc;
+}
+.backup-body th:first-child {
+  text-align: left;
+}
+.backup-body thead th {
+  background: #121a24;
+  border-block: 1px solid var(--border);
+  color: #a6b9cc;
+  font-weight: 520;
+}
+.backup-body .changed {
+  background: #1e3449;
+  color: #a3d3ff;
+}
+.backup-body .text-btn {
+  justify-self: flex-start;
+}
+.backup-sub {
+  color: var(--muted);
+}
+.backup-error {
+  background: #391f24;
+  border: 1px solid #713c44;
+  color: #ffb8ba;
+  border-radius: 4px;
+  padding: 10px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.backup-error svg {
+  flex: none;
+}

@@ -1,0 +1,9 @@
+certifi==2026.11.20
+numpy==2.5.5
+pillow==13.0.0
+pyshp==3.2.0
+rasterio==1.5.2
+requests==2.34.2
+scikit-image==0.26.0
+scipy==1.18.1
+shapely==2.2.0

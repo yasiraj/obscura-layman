@@ -1,0 +1,382 @@
+.op-map {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: #0b1d31;
+  isolation: isolate;
+  overflow: hidden;
+  user-select: none;
+  touch-action: none;
+  container-type: inline-size;
+}
+.map-base {
+  position: absolute;
+  inset: 0 auto auto 0;
+  transform-origin: 0 0;
+  background-size: 100% 100%;
+  pointer-events: none;
+  will-change: transform;
+}
+.scene {
+  position: absolute;
+  inset: 0;
+  cursor: grab;
+  touch-action: none;
+  display: block;
+  outline: none;
+}
+.scene:focus-visible {
+  outline: 1px solid var(--blue);
+  outline-offset: -1px;
+}
+.map-feature {
+  cursor: pointer;
+  outline: none;
+}
+.scene .inert {
+  pointer-events: none;
+}
+.map-feature:focus-visible .symbol-mark,
+.map-feature[data-mark]:focus-visible {
+  filter: drop-shadow(0 0 5px #fff);
+}
+.drawing .scene,
+.drawing .map-feature {
+  cursor: crosshair;
+}
+.dragging .scene,
+.dragging .map-feature {
+  cursor: grabbing;
+}
+.map-ink,
+.geo-label,
+.zone-label {
+  paint-order: stroke;
+  stroke: #0d1825;
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+.map-ink {
+  font-size: 11.5px;
+  font-weight: 530;
+  letter-spacing: 0.05px;
+}
+.draft-casing {
+  fill: none;
+  stroke: #0d1825;
+  stroke-opacity: 0.6;
+  stroke-width: 4.5px;
+}
+.draft-plate {
+  fill: #0c1723;
+  fill-opacity: 0.92;
+  stroke: #8a7440;
+}
+.draft-label {
+  font: 600 11.5px var(--mono);
+  stroke: none;
+}
+.leg-label {
+  font-size: 10.5px;
+}
+.geo-label {
+  font-weight: 450;
+  font-size: 12px;
+  fill: #e1e9ec;
+  stroke: #131e28bb;
+}
+.geo-label.region {
+  font-size: 14px;
+  letter-spacing: 4px;
+  font-weight: 560;
+  fill: #cedbdf;
+  opacity: 0.8;
+}
+.geo-label.sea {
+  font-size: 14px;
+  fill: #91b7d4;
+  font-weight: 400;
+  letter-spacing: 2.6px;
+  font-style: italic;
+  opacity: 0.77;
+}
+.geo-label.town {
+  font-size: 11px;
+  fill: #c2ccce;
+  opacity: 0.83;
+}
+.zone-label {
+  font: 500 11px var(--mono);
+  letter-spacing: 1.1px;
+}
+.daylight .geo-label {
+  fill: #303d4a;
+  stroke: #e2ecf0;
+}
+.daylight .map-name text,
+.daylight .zone-label {
+  stroke: #1b2530;
+  stroke-width: 3.2px;
+}
+.floating,
+.drawing-info,
+.following,
+.compact-selection {
+  display: flex;
+  align-items: center;
+  background: rgba(20, 28, 36, 0.955);
+  border: 1px solid #43505b;
+  border-radius: 4px;
+  box-shadow:
+    0 2px 6px #0004,
+    0 1px 1px #0002;
+  color: #d3dfe8;
+  backdrop-filter: blur(8px);
+}
+.floating .icon-btn,
+.top-map-right .floating {
+  color: #c8d5df;
+  height: 31px;
+  width: 32px;
+  border-radius: 3px;
+}
+.floating .icon-btn[aria-pressed='true'] {
+  color: #77bfff;
+  background: #203f60;
+  box-shadow: 0 0 0 1px #4272a3 inset;
+}
+.map-tools {
+  position: absolute;
+  left: 14px;
+  top: 14px;
+  gap: 1px;
+  padding: 3px;
+}
+.map-tools .tool {
+  display: flex;
+  align-items: center;
+}
+.rule {
+  height: 18px;
+  width: 1px;
+  background: #3a4551;
+  display: inline-block;
+  margin: 0 4px;
+}
+.drawing-info {
+  position: absolute;
+  top: 62px;
+  left: 14px;
+  z-index: 3;
+  gap: 6px;
+  padding: 3px 4px 3px 11px;
+  font-size: 12px;
+}
+.drawing-info .text-btn {
+  padding: 0 5px;
+}
+.top-map-right {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+}
+.top-map-right .icon-btn {
+  height: 36px;
+  width: 36px;
+}
+.map-controls {
+  position: absolute;
+  bottom: 37px;
+  right: 14px;
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  gap: 10px;
+  z-index: 4;
+}
+.control-stack {
+  flex-direction: column;
+  padding: 1px;
+}
+.control-stack > .icon-btn + .icon-btn,
+.control-stack > .pop + .icon-btn {
+  border-top: 1px solid #37414e;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+.map-controls .icon-btn {
+  height: 33px;
+  width: 32px;
+}
+.compass {
+  height: 39px;
+  width: 39px;
+  border-radius: 50%;
+  border: 1px solid #8396a9;
+  display: grid;
+  place-items: center;
+  position: relative;
+  background: #0a1623ad;
+  margin-bottom: 3px;
+  box-shadow: 0 1px 4px #0003;
+}
+.compass b {
+  position: absolute;
+  top: -13px;
+  font-size: 10px;
+  color: white;
+  text-shadow: 0 1px 2px #000;
+}
+.compass svg {
+  height: 27px;
+  width: 27px;
+}
+.geo-status {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  padding: 0 14px 10px;
+  display: flex;
+  align-items: flex-end;
+  gap: 15px;
+  color: #d5e4ef;
+  text-shadow: 0 1px 3px #000;
+  background: linear-gradient(transparent, #08121f85);
+  pointer-events: none;
+  min-height: 35px;
+}
+.daylight .geo-status {
+  background: linear-gradient(transparent, #0b1722d9 70%);
+}
+.geo-status button {
+  pointer-events: auto;
+  font-size: 10px;
+  font-family: var(--mono);
+  text-shadow: inherit;
+  white-space: pre;
+}
+.geo-status .map-credits {
+  font-family: inherit;
+  font-size: 10px;
+  margin-left: auto;
+  color: #c5d3df;
+}
+.geo-status button:hover {
+  text-decoration: underline;
+}
+.scale-bar {
+  border: solid #d5e2ed;
+  border-width: 0 1px 1px;
+  text-align: center;
+  height: 6px;
+  position: relative;
+  margin-bottom: 3px;
+}
+.scale-bar span {
+  position: absolute;
+  left: 50%;
+  bottom: 2px;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font: 10px var(--mono);
+}
+.following,
+.compact-selection {
+  position: absolute;
+  bottom: 42px;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  gap: 7px;
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: 550;
+}
+.compact-selection i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.following + .compact-selection {
+  display: none;
+}
+.base-option img {
+  width: 46px;
+  height: 33px;
+  object-fit: cover;
+  border-radius: 2px;
+}
+.base-option span {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.base-option small {
+  color: var(--muted);
+  white-space: nowrap;
+  font-size: 11px;
+}
+@container (max-width:500px) {
+  .map-tools {
+    left: 8px;
+    top: 8px;
+    gap: 0;
+  }
+  .map-tools .icon-btn {
+    height: 32px;
+    width: 30px;
+  }
+  .top-map-right {
+    top: 8px;
+    right: 8px;
+  }
+  .top-map-right .icon-btn {
+    width: 31px;
+    height: 39px;
+  }
+  .map-controls {
+    right: 9px;
+    bottom: 38px;
+  }
+  .drawing-info {
+    left: 8px;
+    top: 53px;
+  }
+  .geo-status {
+    padding-inline: 10px;
+    gap: 9px;
+  }
+  .geo-status .copy {
+    font-size: 9px;
+  }
+  .geo-label.town {
+    display: none;
+  }
+  .map-ink {
+    font-size: 10px;
+  }
+}
+@container (max-width:360px) {
+  .map-tools .slot-3,
+  .map-tools .slot-5,
+  .geo-status .map-credits {
+    display: none;
+  }
+}
+@media (max-height: 560px) {
+  .compass {
+    display: none;
+  }
+  .map-controls {
+    gap: 5px;
+    bottom: 30px;
+  }
+  .map-controls .icon-btn {
+    height: 28px;
+  }
+  .map-controls .control-stack:last-child {
+    display: none;
+  }
+}

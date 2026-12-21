@@ -1,0 +1,116 @@
+.photo-wrap .photo-watch.with-pin {
+  right: 53px;
+}
+.photo-wrap .feed-pin {
+  padding: 4px 6px;
+  height: 24px;
+}
+.photo-wrap .feed-pin[aria-pressed='true'] {
+  background: #2666a1;
+  border-color: #85bdf8;
+}
+.photo-wrap .feed-pin[aria-pressed='true'] svg {
+  color: white;
+}
+.map-camera {
+  position: absolute;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  border-radius: 5px;
+  background: #17202b;
+  border: 1px solid #516477;
+  box-shadow:
+    0 6px 25px #03081280,
+    0 1px 4px #0004;
+  overflow: hidden;
+  user-select: none;
+  container-type: inline-size;
+}
+.map-camera header,
+.map-camera footer {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+  padding: 3px 5px;
+}
+.map-camera header {
+  border-bottom: 1px solid #354458;
+  flex: 0 0 34px;
+}
+.map-camera .icon-btn {
+  width: 25px;
+  height: 25px;
+  flex: none;
+  color: #c8d7e4;
+}
+.map-camera .icon-btn svg {
+  width: 14px;
+  height: 14px;
+}
+.map-camera-grip {
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  cursor: move;
+  touch-action: none;
+  padding: 0 3px 0 0;
+  text-align: left;
+  color: #e4edf6;
+}
+.map-camera-grip svg {
+  color: #839bb3;
+  flex: none;
+}
+.map-camera-grip strong {
+  font-size: 12px;
+  font-weight: 560;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.map-camera-view:not([hidden]) {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.map-camera footer {
+  justify-content: space-between;
+  border-top: 1px solid #354458;
+}
+.map-camera .im-tabs button {
+  font-size: 11px;
+  height: 24px;
+  padding-inline: 7px;
+  gap: 5px;
+}
+.map-camera .im-tabs svg {
+  width: 14px;
+  height: 14px;
+}
+.map-camera .im-message {
+  gap: 6px;
+  font-size: 11px;
+  padding: 10px;
+  text-align: center;
+}
+.map-camera .im-message p {
+  font-size: 11px;
+}
+.map-camera .im-message > svg {
+  display: none;
+}
+@container (max-width:361px) {
+  .map-camera .im-tabs svg {
+    display: none;
+  }
+}
+@container (max-width:290px) {
+  .map-camera .im-tabs button {
+    padding-inline: 5px;
+  }
+}

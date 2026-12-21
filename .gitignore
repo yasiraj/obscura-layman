@@ -1,0 +1,56 @@
+# Dependencies and builds
+node_modules/
+dist/
+output/
+*.tsbuildinfo
+.asteria-package-*/
+.obscura-package-*/
+
+# Release files: movies and archives ship in GitHub Releases
+recordings/*
+*.mp4
+*.zip
+SHA256SUMS.txt
+
+# Local settings, secrets and logs
+.env*
+!.env.example
+.vercel/
+.claude/
+.vscode/
+.idea/
+*.pem
+*.key
+*.p12
+*.mobileprovision
+*.log
+.DS_Store
+
+# Python and tool caches
+.venv/
+__pycache__/
+.cache/
+.vite/
+*.pyc
+
+# Third-party reference material and earlier branding
+work/references/
+work/previous-brand/
+
+# QA output, except the data used by scripts and documented checks
+work/qa/*
+!work/qa/records.json
+!work/qa/*-frames.json
+
+# Generated terrain rasters; the compressed ocean mask is a test input
+work/terrain/cache/
+work/terrain/tiles/
+work/terrain/*.npy
+work/terrain/*.jpg
+work/terrain/*.png
+work/terrain/*.tif
+work/terrain/*.prev
+work/video/frame*.html
+
+# Internal working notes
+work/plan.md

@@ -1,0 +1,47 @@
+OBSCURA LAYMAN
+Republic of Asteria • Independent desktop simulation
+
+Asteria, its agencies, operations, records and incidents are fictional.
+The desktop interface was inspired by public Maven and Gotham demonstrations.
+The software has no affiliation with Palantir or any government.
+
+Licence
+
+Copyright (c) 2026 Obscura Layman contributors
+The project's own source code is available under the MIT License. The full
+text is in the LICENSE file of the source repository.
+
+The MIT License does not cover the bundled map data, fonts and libraries.
+They keep their own terms, listed below. It also grants no right to use the
+Obscura Layman name or logo.
+
+Map and terrain
+
+Contains modified Copernicus Sentinel data (2025).
+Sentinel-2 Level 2A COGs, made available by Element 84 on AWS
+https://registry.opendata.aws/sentinel-2-l2a-cogs/
+https://sentinel.esa.int/documents/247904/690755/Sentinel_Data_Legal_Notice
+
+Terrain tiles by Mapzen, accessed through AWS.
+United States 3DEP and global GMTED2010 and SRTM terrain data courtesy of
+the U.S. Geological Survey.
+Global ETOPO1 terrain data: U.S. National Oceanic and Atmospheric
+Administration.
+Contains information licensed under the Open Government Licence – Canada.
+https://registry.opendata.aws/terrain-tiles/
+https://github.com/tilezen/joerd/blob/master/docs/attribution.md
+https://open.canada.ca/en/open-government-licence-canada
+
+These sources apply to the satellite, tactical and daylight maps, the
+elevation grid, the ocean mask, and the recordings that show the terrain.
+The source imagery and elevation were mirrored, warped and rescaled.
+The display uses a fictional coordinate grid. It is unsuitable for navigation.
+
+Images and recordings
+
+The two registry stills were generated for this exercise. The ocean surface
+texture is computed by work/terrain/relief.py. All camera recordings use the
+local 3D scene and simulated telemetry. The Range 04 recording uses a virtual
+marker and a game effect.
+
+Embedded software and fonts

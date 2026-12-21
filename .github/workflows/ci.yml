@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Format, unit tests, build and browser tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run format:check
+      - run: npm test
+      # Warnings about missing MP4 files are expected: the recordings are not in git.
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      # The phone layout tests are skipped here, as in npm run test:browser.
+      - name: Browser tests that need neither recordings nor a GPU
+        env:
+          PW_TIMEOUT: 20000
+        run: >-
+          node --test --test-concurrency=1 --test-skip-pattern="small screens"
+          tests/browser.mjs tests/navigation.mjs tests/graph-path.mjs tests/workspace.mjs
+
+  macos-shell:
+    name: Compile the macOS shell
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # Same compiler flags as macos/build.sh, which also needs the recordings.
+      - name: Compile Swift sources
+        run: >-
+          xcrun swiftc -parse-as-library -swift-version 6
+          -target "$(uname -m)-apple-macosx14.0"
+          -warnings-as-errors -O -whole-module-optimization -module-name Breakwater
+          macos/Sources/*.swift -o "$RUNNER_TEMP/ObscuraLayman"
+
+  webgl:
+    # Advisory: these tests time out with software rendering, and hosted runners do not
+    # guarantee a usable GPU. A failure shows on this job but does not fail the workflow.
+    name: 3D browser tests (advisory)
+    runs-on: macos-26
+    timeout-minutes: 25
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install chromium
+      - name: List the tests skipped without recordings
+        run: |
+          echo "::notice title=7 recording tests skipped::The MP4 recordings are not in git. Run npm run test:browser locally with the recordings folder."
+          cat >> "$GITHUB_STEP_SUMMARY" <<'EOF'
+          ### Skipped: these tests need the MP4 recordings, which are not in git
+          - imagery: co-timed offline recordings preserve paused time across angles
+          - imagery: a machine without WebGL can use the recorded clips
+          - imagery: stepping a paused recording shows exactly the requested frame
+          - imagery: rapid angle changes keep the paused moment
+          - imagery: recording speed, playback and shortcuts carry across angles
+          - imagery: browser Back from Recordings restores the prior clock
+          - range: example plays locally
+          EOF
+      - name: 3D tests that do not need recordings
+        env:
+          CHANNEL: chromium
+        run: >-
+          node --test --test-concurrency=1
+          --test-skip-pattern="/offline recordings|recorded clips|paused recording|rapid angle changes|recording speed|Back from Recordings|example plays locally/"
+          tests/imagery.mjs tests/range.mjs

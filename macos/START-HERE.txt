@@ -1,0 +1,38 @@
+OBSCURA LAYMAN FOR MAC
+Republic of Asteria · Desktop simulation
+
+Open Obscura Layman in Applications or use Spotlight. Charts, models
+and recordings are bundled for offline use. You can close the window and
+click the Dock icon to reopen it. Use Command-Q to quit the application.
+
+FIRST LOOK
+Select MV Meridian on the map and click View footage. The main view and two
+previews share a clock. Choose External 3D to see the ship with its survey
+aircraft. In Recordings, Compare shows all three views of the same crossing.
+Use the left and right arrow keys to step through a paused recording.
+
+Press Command-1 to Command-7 to switch between Map, Imagery, Range, Graph,
+Objects, Timeline and Briefing. Use Command-[ and Command-] for history.
+Command-K opens search. Command-Shift-F toggles focus mode. Control-Command-F
+enters or leaves full screen. Command-/ opens the shortcut guide.
+
+WORKSPACE
+Use Command-N to add a note and Command-P to print a briefing or save a PDF.
+Command-comma opens Settings. Objects can export CSV files. Select an object
+in Graph and press T to trace a connection to another object. Select a
+Timeline event and use its map button to return to the event location.
+
+Your notes, tasks, saved views, marks and other edits live on this Mac.
+The web and Mac apps keep separate copies. To move your work between them,
+use Operation Breakwater > Workspace backup in the web app. On Mac, use
+Command-S to save a backup and Command-O to choose one for review. Restoring
+replaces the current workspace. To undo a restore before reloading, use
+File > Manage Backups > Review previous workspace > Undo restore.
+
+Range is an isolated fictional exercise. Use Watch example to see the
+practice markers and replay. Assessments are separate from workspaces.
+You can export individual reports in Run history.
+
+This independent simulation uses fictional records, altered geography and
+computer-generated footage. It has no real sensors or vehicle controls.
+For data and software credits, use the Help menu.
