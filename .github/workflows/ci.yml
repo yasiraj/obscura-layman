@@ -89,6 +89,7 @@ jobs:
       - name: 3D tests that do not need recordings
         env:
           CHANNEL: chromium
+          PW_TIMEOUT: 20000
         run: >-
           node --test --test-concurrency=1
           --test-skip-pattern="/offline recordings|recorded clips|paused recording|rapid angle changes|recording speed|Back from Recordings|example plays locally/"
