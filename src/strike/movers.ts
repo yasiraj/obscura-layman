@@ -1,15 +1,47 @@
 /** Ships and lorries that follow the paths a map describes. */
 import type { Mover } from './contract'
+import {
+  makeChassis,
+  makeCircuit,
+  makeHull,
+  makeVehicle,
+  patrolRoad,
+  pose,
+  project,
+  sail,
+  seaRoom,
+  setOut,
+  type Hull,
+  type Track,
+  type Vehicle,
+} from './driving.ts'
 import type { Stage, Unit } from './stage'
-import { angle, clamp } from './util'
+import { clamp } from './util.ts'
 
-export type Moving = { unit: Unit; plan: Mover; at: number; way: number; speed: number; sunk: number }
+export type Moving = {
+  unit: Unit
+  plan: Mover
+  /** Metres along the map's path, and which way it is going */
+  at: number
+  way: number
+  speed: number
+  sunk: number
+}
+type Own = Moving & {
+  track: Track & { half: number; lead: number }
+  total: number
+  hull: Hull | null
+  car: Vehicle | null
+  s: number
+  piece: number
+}
+/** Lorries keep this far right of the middle of the road. */
+const SIDE = 2
+
 export function makeMovers(stage: Pick<Stage, 'unit' | 'world'>, plans: Mover[]) {
   const ground = (x: number, z: number) => Math.max(0, stage.world.height(x, z))
-  const legs = plans.map((p) =>
-    p.path.slice(1).map(([x, z], i) => Math.hypot(x - p.path[i][0], z - p.path[i][1])),
-  )
-  const all: Moving[] = plans.map((plan, i) => {
+  const cars: Vehicle[] = []
+  const all: Own[] = plans.map((plan, i) => {
     const unit = stage.unit(plan.craft, plan.variant ?? i, {
       id: plan.id,
       name: plan.name,
@@ -18,48 +50,86 @@ export function makeMovers(stage: Pick<Stage, 'unit' | 'world'>, plans: Mover[])
       hp: plan.hp,
     })
     unit.state.lamps = 1
-    return {
+    const afloat = plan.kind === 'ship',
+      half = unit.target.half
+    const chassis = makeChassis(half)
+    const turn = afloat ? seaRoom(half.z * 2) * 1.2 : (chassis.base / Math.tan(chassis.steer)) * 1.15
+    const track = makeCircuit(plan.path, afloat ? 0 : SIDE, afloat ? turn * 1.4 : 40, turn, !!plan.back)
+    const total = plan.path.reduce(
+      (sum, p, k) => (k ? sum + Math.hypot(p[0] - plan.path[k - 1][0], p[1] - plan.path[k - 1][1]) : 0),
+      0,
+    )
+    const s = Math.max(0, (plan.start ?? 0) * (track.half + track.lead) - track.lead)
+    const p = pose(track, s)
+    const m: Own = {
       unit,
       plan,
-      at: (plan.start ?? 0) * legs[i].reduce((a, b) => a + b, 0),
+      at: (plan.start ?? 0) * total,
       way: 1,
       speed: plan.speed,
       sunk: 0,
+      track,
+      total,
+      s,
+      piece: p.piece,
+      hull: afloat ? makeHull(half.z, p.x, p.z, p.heading, plan.speed) : null,
+      car: null,
     }
+    if (!afloat) {
+      const car = (m.car = makeVehicle(chassis, plan.speed))
+      car.track = track
+      car.from = i
+      setOut(car, s, ground)
+      car.speed = plan.speed
+      cars.push(car)
+    }
+    show(m)
+    return m
   })
-  function move(m: Moving, k: number, dt: number) {
-    const { unit: u, plan } = m
-    const afloat = plan.kind === 'ship'
-    if (u.target.hp <= 0) {
-      m.speed = Math.max(0, m.speed - dt * (afloat ? 0.6 : 9))
-      if (afloat) m.sunk = Math.min(1, m.sunk + dt / 45)
-    }
-    m.at += m.speed * m.way * dt
-    const total = legs[k].reduce((a, b) => a + b, 0)
-    if (m.at >= total || m.at <= 0) {
-      m.at = clamp(m.at, 0, total)
-      if (plan.back) m.way = m.at > 0 ? -1 : 1
-      else m.speed = 0
-    }
-    let leg = 0,
-      along = m.at
-    while (leg < legs[k].length - 1 && along > legs[k][leg]) along -= legs[k][leg++]
-    const a = plan.path[leg],
-      b = plan.path[leg + 1]
-    const f = legs[k][leg] ? along / legs[k][leg] : 0
-    const x = a[0] + (b[0] - a[0]) * f,
-      z = a[1] + (b[1] - a[1]) * f
-    const want = Math.atan2((b[0] - a[0]) * m.way, -(b[1] - a[1]) * m.way)
-    // Ships take half a minute to turn; a lorry follows the road.
-    const h =
-      dt === 0
-        ? want
-        : u.target.heading +
-          clamp(angle(want - u.target.heading), -dt * (afloat ? 0.12 : 1.6), dt * (afloat ? 0.12 : 1.6))
-    u.place(x, afloat ? -m.sunk * m.sunk * u.target.half.y * 1.7 : ground(x, z), z, h)
-    if (m.sunk) u.craft.root.rotation.z = m.sunk * 0.42
-    u.state.throttle = plan.speed ? m.speed / plan.speed : 0
+  function show(m: Own) {
+    const { unit: u, hull, car, track } = m
+    const body = (hull ?? car)!
+    m.speed = body.speed
+    const deep = m.sunk * m.sunk * u.target.half.y * 1.7
+    u.place(body.x, body.y - deep, body.z, body.heading)
+    u.craft.root.rotation.set(body.pitch * (1 - m.sunk), -body.heading, body.roll + m.sunk * 0.42, 'YXZ')
+    if (car) u.state.roll = car.steer
+    // Wheels read the throttle as a speed, 1 being 25 m/s.
+    u.state.throttle = car ? body.speed / 25 : m.plan.speed ? body.speed / m.plan.speed : 0
+    const back = m.s > track.half
+    m.way = back ? -1 : 1
+    m.at =
+      m.total *
+      clamp(
+        back ? (track.end - m.s) / (track.end - track.half) : (m.s + track.lead) / (track.half + track.lead),
+      )
   }
-  all.forEach((m, i) => move(m, i, 0))
-  return { all, update: (dt: number) => all.forEach((m, i) => move(m, i, dt)) }
+  function move(m: Own, dt: number) {
+    if (dt <= 0) return
+    const dead = m.unit.target.hp <= 0
+    if (m.car) {
+      const car = m.car
+      car.dead = dead
+      patrolRoad(car, dt, ground, cars)
+      m.s = car.s
+    } else if (m.hull) {
+      const h = m.hull,
+        t = m.track
+      if (dead) m.sunk = Math.min(1, m.sunk + dt / 45)
+      const here = project(t, h.x, h.z, m.piece)
+      m.s = here.s
+      m.piece = here.piece
+      const over = !t.loop && m.s >= t.end
+      const goal = pose(t, m.s + h.long * 0.7 + h.speed * (0.5 + h.long * 0.09), m.piece)
+      const course = dead || over ? h.heading : Math.atan2(goal.x - h.x, h.z - goal.z)
+      sail(h, dt, course, dead || over ? 0 : m.plan.speed, !dead)
+    }
+    show(m)
+  }
+  return {
+    all: all as Moving[],
+    update(dt: number) {
+      for (const m of all) move(m, dt)
+    },
+  }
 }

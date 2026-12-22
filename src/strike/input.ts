@@ -1,8 +1,11 @@
+import { makeHand } from './steady'
+
 /** Mouse, keyboard and pointer lock. Falls back to edge steering where pointer lock is missing. */
 export function makeInput(el: HTMLElement) {
   const down = new Set<string>()
   const pressed = new Set<string>()
   const s = { dx: 0, dy: 0, wheel: 0, fire: false, x: 0, y: 0, locked: false, live: false }
+  const hand = makeHand()
   let release: (() => void) | null = null
   let refused = false
   let failures = 0
@@ -76,12 +79,12 @@ export function makeInput(el: HTMLElement) {
     axis: (minus: string[], plus: string[]) =>
       (plus.some((c) => down.has(c)) ? 1 : 0) - (minus.some((c) => down.has(c)) ? 1 : 0),
     hit: (...codes: string[]) => codes.some((c) => pressed.has(c)),
-    /** Mouse travel in pixels since the last frame. */
+    /** Mouse travel in pixels for this frame. Call once a frame. */
     look(dt: number) {
-      if (s.locked || !refused) return { x: s.dx, y: s.dy }
+      if (s.locked || !refused) return hand.take(s.dx, s.dy, dt)
       // Free cursor: moving it steers, and resting near an edge keeps turning.
       const push = (v: number) => Math.sign(v) * Math.max(0, Math.abs(v) - 0.62) * 2600 * dt
-      return { x: s.dx + push(s.x), y: s.dy + push(s.y) }
+      return hand.take(s.dx + push(s.x), s.dy + push(s.y), dt)
     },
     endFrame() {
       s.dx = s.dy = s.wheel = 0
@@ -89,6 +92,7 @@ export function makeInput(el: HTMLElement) {
     },
     start(onRelease: () => void) {
       s.live = true
+      hand.reset()
       release = onRelease
       lock()
     },

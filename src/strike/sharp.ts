@@ -7,6 +7,9 @@ const STEPS = [1, 0.88, 0.77, 0.67, 0.58, 0.5, 0.43]
 const COUNT = 30
 const SETTLE = 8
 const SMOOTH = 20.5
+/** Share of late frames that shows as a regular hitch, and how many steps may be given up to lose it. */
+const HITCH = 0.09
+const GIVE = 2
 const median = (list: number[]) => [...list].sort((a, b) => a - b)[list.length >> 1]
 
 export function makePace(first: number) {
@@ -24,6 +27,9 @@ export function makePace(first: number) {
   let good = 0
   let wait = 1
   let strained = false
+  /** Share of late frames when the first step was given up for them, and a share that no step cures. */
+  let hitch = 0
+  let incurable = 0
 
   const lowest = () => {
     let i = 0
@@ -37,7 +43,23 @@ export function makePace(first: number) {
     good = 0
     return changed
   }
-  const judge = (now: number) => {
+  /** The typical frame is in time, but every so often one is late. Slightly fewer pixels make them all fit. */
+  const steady = (late: number) => {
+    if (late <= HITCH || late < incurable * 1.5) return null
+    if (climbed) {
+      climbed = false
+      wait = Math.min(240, Math.max(8, wait * 2))
+      return go(at + 1)
+    }
+    hitch ||= late
+    if (at < Math.min(GIVE, lowest())) return go(at + 1)
+    if (at > GIVE || late < hitch * 0.6) return null
+    // Something else causes them, so the sharpness comes back.
+    incurable = hitch
+    hitch = 0
+    return go(0)
+  }
+  const judge = (now: number, late: number) => {
     if (before) {
       const was = before
       before = 0
@@ -67,6 +89,8 @@ export function makePace(first: number) {
       before = now
       return go(lowest())
     }
+    const eased = steady(late)
+    if (eased !== null) return eased
     climbed = false
     if (at === 0 || ++good < wait) return false
     climbed = true
@@ -84,7 +108,7 @@ export function makePace(first: number) {
     },
     reset(floor: number) {
       least = floor
-      before = held = best = good = at = 0
+      before = held = best = good = at = hitch = incurable = 0
       wait = 1
       settle = SETTLE
       climbed = strained = false
@@ -105,8 +129,9 @@ export function makePace(first: number) {
       times.push(ms)
       if (times.length < COUNT) return false
       const now = median(times)
+      const late = times.filter((t) => t > Math.max(25, now * 1.5)).length / COUNT
       times = []
-      return judge(now)
+      return judge(now, late)
     },
   }
 }

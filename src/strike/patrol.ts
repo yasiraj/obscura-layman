@@ -4,12 +4,26 @@ import { makeCity } from './city'
 import { makeResupply, weapons, type Weapon } from './combat'
 import type { City, Target } from './contract'
 import { makeCrafts } from './craft'
+import {
+  drive as move,
+  kerbRoom,
+  makeChassis,
+  makeHull,
+  makeVehicle,
+  park,
+  sail,
+  wander,
+  type Hull,
+  type Town,
+  type Vehicle,
+} from './driving'
 import { makeEffects } from './effects'
 import type { DroneView, MapPoint } from './hud'
 import type { Sense } from './mission'
 import { makeStage, type Flight, type Tools, type Unit } from './stage'
+import { makeFollower, makeHeld } from './steady'
 import { makeTownsfolk, type Person } from './townsfolk'
-import { angle, clamp, findPath, lerp, smooth } from './util'
+import { clamp, findPath, lerp, smooth } from './util'
 import type { Weather } from './weather'
 
 const WIDE = (50 * Math.PI) / 180
@@ -122,24 +136,38 @@ export async function makePatrol(
   })
 
   // ---- traffic
-  type Car = {
-    unit: Unit
-    from: number
-    to: number
-    along: number
-    speed: number
-    pace: number
-    scared: number
-  }
+  type Car = Vehicle & { unit: Unit }
   const roads = city.roads
   const cars: Car[] = []
   const wheels = ['car', 'car', 'car', 'van', 'pickup', 'car', 'truck', 'car'] as const
   const lively = roads.nodes
     .map((_, i) => i)
-    .filter((i) => roads.links[i].length > 0 && Math.hypot(roads.nodes[i].x + 20, roads.nodes[i].z - 120) < 520)
+    .filter((i) => roads.links[i].length > 1 && Math.hypot(roads.nodes[i].x + 20, roads.nodes[i].z - 120) < 520)
+  const town: Town = {
+    roads,
+    kerbs: kerbRoom(roads, city.parked),
+    height: city.height,
+    vehicles: [],
+    people: folk.people,
+    choose: (v, here, last) => (v === truck ? escape(here, last) : wander(v, town, rnd, here, last)),
+  }
+  /** Shows a vehicle where the physics put it, wheels, springs and all. */
+  function stand(c: Car) {
+    const u = c.unit
+    u.place(c.x, c.y, c.z, c.heading)
+    u.craft.root.rotation.set(c.pitch, -c.heading, c.roll, 'YXZ')
+    // Wheels read the throttle as a speed, 1 being 25 m/s, and `roll` as the steering angle.
+    u.state.throttle = c.speed / 25
+    u.state.roll = c.steer
+  }
+  function drive(c: Car, dt: number) {
+    c.dead = c.unit.target.hp <= 0
+    move(c, dt, town)
+    stand(c)
+    c.unit.state.lamps = stage.sky.state.lamps.value > 0.3 ? 1 : 0
+  }
+  let truck: Car
   for (let i = 0; i < 24; i++) {
-    const from = lively[Math.floor(rnd() * lively.length)],
-      to = roads.links[from][Math.floor(rnd() * roads.links[from].length)]
     const name = wheels[i % wheels.length]
     const unit = stage.unit(name, i * 3 + 1, {
       id: `traffic-${i}`,
@@ -148,67 +176,17 @@ export async function makePatrol(
       side: 'civilian',
       hp: 45,
     })
-    cars.push({ unit, from, to, along: rnd() * 0.8, speed: 0, pace: 6.5 + rnd() * 4, scared: 0 })
-  }
-  function drive(c: Car, dt: number, choose: (here: number, last: number) => number) {
-    const a = roads.nodes[c.from],
-      b = roads.nodes[c.to]
-    const length = Math.max(1, Math.hypot(b.x - a.x, b.z - a.z))
-    const ux = (b.x - a.x) / length,
-      uz = (b.z - a.z) / length
-    const u = c.unit
-    let want = c.scared > 0 ? 0 : c.pace
-    c.scared = Math.max(0, c.scared - dt)
-    const here = u.target.position
-    const h = u.target.heading,
-      fx = Math.sin(h),
-      fz = -Math.cos(h)
-    for (const o of cars) {
-      if (o === c) continue
-      const dx = o.unit.target.position.x - here.x,
-        dz = o.unit.target.position.z - here.z
-      const f = dx * fx + dz * fz
-      if (f > 0 && f < 13 && Math.abs(dx * fz - dz * fx) < 1.9 && Math.cos(o.unit.target.heading - h) > -0.2)
-        want = Math.min(want, Math.max(0, f - 6.5))
+    const c: Car = Object.assign(makeVehicle(makeChassis(unit.target.half), 6.5 + rnd() * 4), { unit })
+    // Somewhere nobody else is standing.
+    for (let k = 0; k < 20; k++) {
+      const from = lively[Math.floor(rnd() * lively.length)]
+      park(c, town, from, wander(c, town, rnd, from, -1), rnd() * 0.7)
+      if (!cars.some((o) => Math.hypot(o.x - c.x, o.z - c.z) < 16)) break
     }
-    for (const p of folk.people) {
-      const dx = p.x - here.x
-      if (dx > 11 || dx < -11) continue
-      const dz = p.z - here.z,
-        f = dx * fx + dz * fz
-      if (f > 1 && f < 9.5 && Math.abs(dx * fz - dz * fx) < 1.6 && p.mood !== 'down') want = 0
-    }
-    if (u.target.hp <= 0) want = 0
-    c.speed += clamp(want - c.speed, -dt * 11, dt * 3.4)
-    c.along += (c.speed * dt) / length
-    if (c.along >= 1) {
-      const next = choose(c.to, c.from)
-      c.from = c.to
-      c.to = next
-      c.along = 0
-      if (c.from === c.to) return
-    }
-    const lane = 2.4
-    const x = lerp(a.x, b.x, c.along) - uz * lane,
-      z = lerp(a.z, b.z, c.along) + ux * lane
-    const px = u.craft.root.position.x,
-      pz = u.craft.root.position.z
-    const ease = dt === 0 ? 1 : 1 - Math.exp(-dt * 3.2)
-    const heading = dt === 0 ? Math.atan2(ux, -uz) : h + angle(Math.atan2(ux, -uz) - h) * ease
-    // Cut corners smoothly instead of jumping between lanes.
-    const nx = dt === 0 ? x : px + (x - px) * Math.min(1, ease * 2.4),
-      nz = dt === 0 ? z : pz + (z - pz) * Math.min(1, ease * 2.4)
-    u.place(nx, city.height(nx, nz), nz, heading)
-    u.state.throttle = c.speed / 14
-    u.state.lamps = stage.sky.state.lamps.value > 0.3 ? 1 : 0
+    cars.push(c)
+    town.vehicles.push(c)
+    stand(c)
   }
-  const wander = (here: number, last: number) => {
-    const all = roads.links[here],
-      on = all.filter((i) => i !== last)
-    const pool = on.length ? on : all
-    return pool[Math.floor(rnd() * pool.length)]
-  }
-  for (const c of cars) drive(c, 0, wander)
   const nearRoad = (x: number, z: number) => {
     let best = 0,
       d = Infinity
@@ -226,16 +204,22 @@ export async function makePatrol(
     .filter((e) => roads.links[e.i].length && e.d > 620 && roads.nodes[e.i].x < 100)
   exits.sort((a, b) => a.d - b.d)
   const flightPath = findPath(roads, gate, (exits[0] ?? { i: lively[0] }).i)
-  const truck: Car = {
-    unit: stage.unit('truck', 2, { id: 'truck', name: 'Lorry', kind: 'vehicle', side: 'network', hp: 100 }),
-    from: gate,
-    to: flightPath[1] ?? gate,
-    along: 0,
-    speed: 0,
-    pace: 0,
-    scared: 0,
+  function escape(here: number, last: number) {
+    const i = flightPath.indexOf(here)
+    return i < 0 || i + 1 >= flightPath.length ? wander(truck, town, rnd, here, last) : flightPath[i + 1]
   }
-  drive(truck, 0, wander)
+  const lorry = stage.unit('truck', 2, {
+    id: 'truck',
+    name: 'Lorry',
+    kind: 'vehicle',
+    side: 'network',
+    hp: 100,
+  })
+  truck = Object.assign(makeVehicle(makeChassis(lorry.target.half), 0), { unit: lorry })
+  truck.rush = true
+  park(truck, town, gate, flightPath[1] ?? roads.links[gate][0])
+  town.vehicles.push(truck)
+  stand(truck)
   const skiff = stage.unit('skiff', 0, { id: 'skiff', name: 'Skiff', kind: 'ship', side: 'network', hp: 60 })
   skiff.place(-222, 0, 392, Math.PI)
   const wake = [
@@ -245,10 +229,16 @@ export async function makePatrol(
     new T.Vector3(-900, 0, 1800),
     new T.Vector3(-3000, 0, 4000),
   ]
+  const hull = makeHull(skiff.target.half.z, -222, 392, Math.PI)
   const boat = { on: false, leg: 0, speed: 0 }
+  /** Shows a ship where the water put it, `deep` metres under and leaning when it sinks. */
+  function float(u: Unit, h: Hull, deep = 0, list = 0) {
+    u.place(h.x, h.y - deep, h.z, h.heading)
+    u.craft.root.rotation.set(h.pitch, -h.heading, h.roll + list, 'YXZ')
+  }
 
   // ---- other shipping
-  const harbour: { u: Unit; vx: number; vz: number }[] = []
+  const harbour: { u: Unit; hull: Hull; course: number; speed: number; sunk: number }[] = []
   const ship = (name: 'ferry' | 'freighter', label: string, x: number, z: number, h: number, speed: number) => {
     const u = stage.unit(name, 0, {
       id: name,
@@ -259,7 +249,7 @@ export async function makePatrol(
     })
     u.place(x, 0, z, h)
     u.state.throttle = speed > 0 ? 0.6 : 0
-    harbour.push({ u, vx: Math.sin(h) * speed, vz: -Math.cos(h) * speed })
+    harbour.push({ u, hull: makeHull(u.target.half.z, x, z, h, speed), course: h, speed, sunk: 0 })
   }
   ship('freighter', 'Freighter Halden Star', 690, 1120, 5.6, 2.4)
   ship('ferry', 'Harbour ferry', -520, 1010, 1.2, 5.5)
@@ -300,11 +290,21 @@ export async function makePatrol(
   }
 
   // ---- the player's aircraft and camera
-  const drone = { x: P.square.x - 40, z: P.square.z + 40, angle: 0.6, radius: 440, height: 690, speed: 46 }
+  const drone = {
+    x: P.square.x - 40,
+    z: P.square.z + 40,
+    angle: 0.6,
+    radius: 440,
+    height: 690,
+    speed: 46,
+    air: 0,
+  }
   const eye = new T.Vector3()
   const dir = new T.Vector3()
   const aim = new T.Vector3(P.market.x + 60, 3, P.market.z - 90)
   const push = new T.Vector2()
+  const follower = makeFollower(aim)
+  const nearest = makeHeld(1.25, 0.6)
   let zoom = 2.2,
     zoomTo = 2.2,
     steady = 0,
@@ -338,6 +338,7 @@ export async function makePatrol(
 
   function place(dt: number) {
     drone.angle += (drone.speed / drone.radius) * dt
+    drone.air += dt
     const f = Math.atan2(dir.x, -dir.z)
     const sx = input.axis(['KeyA', 'ArrowLeft'], ['KeyD', 'ArrowRight']),
       sy = input.axis(['KeyS', 'ArrowDown'], ['KeyW', 'ArrowUp'])
@@ -350,7 +351,7 @@ export async function makePatrol(
     drone.z = clamp(drone.z + (-Math.cos(f) * push.y + Math.sin(f) * push.x) * v, -900, 900)
     eye.set(
       drone.x + Math.cos(drone.angle) * drone.radius,
-      drone.height + Math.sin(state.time * 0.13) * 6,
+      drone.height + Math.sin(drone.air * 0.13) * 6,
       drone.z + Math.sin(drone.angle) * drone.radius,
     )
   }
@@ -411,11 +412,7 @@ export async function makePatrol(
     }
     const move = Math.hypot(m.x, m.y)
     breaking = Math.max(0, breaking + move - dt * 420)
-    if (track && (breaking > 190 || !alive(track))) {
-      if (!alive(track)) aim.copy(where(track))
-      track = null
-    }
-    if (track) aim.copy(where(track))
+    if (track && (breaking > 190 || !alive(track))) track = null
     dir.copy(aim).sub(eye).normalize()
     if (!track && move > 0) {
       const k = (fov / innerHeight) * 0.95
@@ -425,9 +422,14 @@ export async function makePatrol(
       cast(eye, dir, aim)
     }
     steady = clamp(steady + (move * fov * 0.9 > 0.6 * dt * 60 * fov ? -dt * 2.2 : dt * 1.1))
+  }
+  /** Points the camera once everything has moved, so what it follows does not lag a frame behind. */
+  function film(dt: number) {
+    if (track) follower.update(where(track), dt)
+    else follower.stop()
     range = eye.distanceTo(aim)
     camera.position.copy(eye)
-    camera.near = clamp(range * 0.02, 2, 60)
+    camera.near = clamp(nearest(range * 0.02), 2, 60)
     camera.up.set(0, 1, 0)
     camera.lookAt(aim)
     camera.updateProjectionMatrix()
@@ -483,7 +485,7 @@ export async function makePatrol(
       combat.fire('cannon', 'friendly', muzzle, speed.multiplyScalar(weapons.cannon.speed), null, null)
       if (burst % 2) effects.tracer(muzzle, lead.copy(muzzle).addScaledVector(d, range), time, '#ffd9a0')
       if (burst % 2) sound.cue('cannon', 0.55)
-      state.shake = Math.max(state.shake, 0.25)
+      state.shake = Math.max(state.shake, 0.2)
       mission.state.shots += 0.1
       return
     }
@@ -522,37 +524,32 @@ export async function makePatrol(
     stage.once('enemyPanic')
     for (const p of cell) if (p.mood !== 'down') folk.scare(p.x, p.z, 2, 60)
   }
-  let angry = 0
+  let angry = 0,
+    gone = 0
   function enemy(dt: number) {
-    if (truck.pace > 0 && truck.unit.target.hp > 0)
-      drive(truck, dt, (here) => {
-        const i = flightPath.indexOf(here)
-        return i < 0 || i + 1 >= flightPath.length ? wander(here, truck.from) : flightPath[i + 1]
-      })
-    else truck.unit.state.throttle = 0
-    if (boat.on && skiff.target.hp > 0) {
-      boat.speed += ((hard ? 15 : easy ? 8.5 : 11.5) - boat.speed) * Math.min(1, dt * 0.35)
-      const goal = wake[Math.min(boat.leg, wake.length - 1)],
-        at = skiff.craft.root.position
-      const want = Math.atan2(goal.x - at.x, -(goal.z - at.z))
-      const h = skiff.target.heading + clamp(angle(want - skiff.target.heading), -dt * 0.9, dt * 0.9)
-      skiff.place(
-        at.x + Math.sin(h) * boat.speed * dt,
-        Math.sin(state.time * 2.3) * 0.16,
-        at.z - Math.cos(h) * boat.speed * dt,
-        h,
+    if (truck.pace > 0) drive(truck, dt)
+    if (skiff.target.hp <= 0) {
+      sail(hull, dt, hull.heading, 0, false)
+      gone = Math.min(2.6, gone + dt * 0.12)
+    } else {
+      const goal = wake[Math.min(boat.leg, wake.length - 1)]
+      const far = Math.hypot(goal.x - hull.x, goal.z - hull.z)
+      if (boat.on && far < 40) boat.leg++
+      sail(
+        hull,
+        dt,
+        boat.on ? Math.atan2(goal.x - hull.x, hull.z - goal.z) : hull.heading,
+        boat.on ? (hard ? 15 : easy ? 8.5 : 11.5) : 0,
       )
-      skiff.craft.root.rotation.x = 0.05 + Math.sin(state.time * 2.9) * 0.03
-      skiff.state.throttle = boat.speed / 14
-      if (Math.hypot(goal.x - at.x, goal.z - at.z) < 40) boat.leg++
-    } else if (skiff.target.hp <= 0)
-      skiff.craft.root.position.y = Math.max(-2.6, skiff.craft.root.position.y - dt * 0.12)
+    }
+    boat.speed = hull.speed
+    float(skiff, hull, gone)
+    skiff.state.throttle = skiff.target.hp > 0 ? boat.speed / 14 : 0
     for (const h of harbour) {
-      const p = h.u.craft.root.position
-      if (h.u.target.hp <= 0) {
-        p.y = Math.max(-7, p.y - dt * 0.25)
-        h.u.craft.root.rotation.z = Math.min(0.35, h.u.craft.root.rotation.z + dt * 0.012)
-      } else h.u.place(p.x + h.vx * dt, 0, p.z + h.vz * dt, h.u.target.heading)
+      const lost = h.u.target.hp <= 0
+      if (lost) h.sunk += dt
+      sail(h.hull, dt, h.course, lost ? 0 : h.speed, !lost)
+      float(h.u, h.hull, Math.min(7, h.sunk * 0.25), Math.min(0.35, h.sunk * 0.012))
     }
     for (const r of raiders) {
       const u = r.unit,
@@ -890,6 +887,7 @@ export async function makePatrol(
   sound.music('watch')
   place(0)
   steer(0)
+  film(0)
   progress(1)
 
   const flight: Flight & { debug: object } = {
@@ -955,19 +953,13 @@ export async function makePatrol(
       for (const g of guided)
         if (g.shot.alive && g.shot.aim) g.shot.aim.copy(g.target && g.target.hp > 0 ? g.target.position : aim)
       for (let i = guided.length - 1; i >= 0; i--) if (!guided[i].shot.alive) guided.splice(i, 1)
-      for (const c of cars) drive(c, dt, wander)
+      for (const c of cars) drive(c, dt)
       enemy(dt)
       watch()
       const before = mission.found.size
       if (!free) mission.advance(dt, sense)
       if (mission.found.size > before) sound.cue('evidence')
       coach()
-      loaders.forEach((p, i) => {
-        const c = crates[i]
-        c.visible = p.mood === 'calm' && p.wait <= 0 && (p.step > 0 || p.phase % 60 < 40)
-        c.position.set(p.x + Math.sin(p.heading) * 0.42, p.y + 1.05, p.z + Math.cos(p.heading) * 0.42)
-        c.rotation.y = p.heading
-      })
       heat.emissiveIntensity = lens.sensor === 'infrared' ? 5 : 0
       crowd.infra.value = lens.sensor === 'infrared' ? 1 : 0
       lens.noise = lens.sensor === 'colour' ? 0.004 : 0.02
@@ -987,6 +979,13 @@ export async function makePatrol(
         if (!raiders.some((r) => r.unit.target.hp > 0) && state.time > 45 + wave * 75)
           (launch(3 + wave), stage.say('raiders'))
       }
+      loaders.forEach((p, i) => {
+        const c = crates[i]
+        c.visible = p.mood === 'calm' && p.wait <= 0 && (p.step > 0 || p.phase % 60 < 40)
+        c.position.set(p.x + Math.sin(p.heading) * 0.42, p.y + 1.05, p.z + Math.cos(p.heading) * 0.42)
+        c.rotation.y = p.heading
+      })
+      film(dt)
       if (mission.state.stage === 'assess') sound.music('watch')
       state.near = clamp(zoom * 45, 60, 1600)
       state.limit = clamp(zoom * 420, 700, 5000)

@@ -58,6 +58,8 @@ export interface City extends Scenery {
   extent: number
   walks: Paths
   roads: Paths
+  /** Cars standing at the kerb: half width and half length */
+  parked: { x: number; z: number; heading: number; wide: number; long: number }[]
   /** Named story places. */
   places: Record<'square' | 'market' | 'workshop' | 'safehouse' | 'pier' | 'terminal' | 'base', T.Vector3>
 }

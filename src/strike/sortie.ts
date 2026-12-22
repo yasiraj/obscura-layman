@@ -100,6 +100,7 @@ export async function makeSortie(
     alarm = 0,
     exposure = 0
   let goalTarget: Target | null = null
+  let floor = 0
   /** Cut-away view of a bomb arriving on one of the three main targets */
   let cut: { time: number; hit: number; target: Target; side: T.Vector3 } | null = null
   let manual = 0
@@ -291,8 +292,10 @@ export async function makeSortie(
     }
     if (map === 'valley' && !hard && !auto && jet.position.z > 2100)
       keepToRoute(jet, aimDir, site.approach, easy ? 0.75 : 0.45)
-    const floor = floorAt(jet.position, jet.velocity, aimDir)
-    const over = jet.position.y - floor
+    // The ground is read at a few points only, so its height comes in steps. Rise to it fast, sink from it slowly.
+    const land = floorAt(jet.position, jet.velocity, aimDir)
+    floor += (land - floor) * (1 - Math.exp(-dt * (land > floor ? 9 : 1.6)))
+    const over = jet.position.y - land
     if (manual > 0) {
       stick.roll = roll
       stick.pitch = pull || (roll ? 0.22 : 0)
@@ -427,7 +430,7 @@ export async function makeSortie(
       if (burst % 2)
         (effects.tracer(muzzle, w.copy(muzzle).addScaledVector(speed, 1.5), 1.5, '#ffd9a0'),
           sound.cue('cannon', 0.6))
-      state.shake = Math.max(state.shake, 0.3)
+      state.shake = Math.max(state.shake, 0.22)
       mission.state.shots += 0.1
       return
     }
@@ -660,7 +663,8 @@ export async function makeSortie(
     w.copy(jet.position).add(v.applyQuaternion(q))
     w.y = Math.max(w.y + Math.sin(state.time * 0.9) * 0.8, 12)
     if (state.time < 0.1) r.position.copy(w)
-    r.position.lerp(w, 1 - Math.exp(-dt * 2.6)).addScaledVector(jet.velocity, dt * 0.0)
+    // It flies along with the player and drifts into place, instead of being towed far behind.
+    r.position.addScaledVector(jet.velocity, dt).lerp(w, 1 - Math.exp(-dt * 1.7))
     r.quaternion.slerp(
       q.multiply(
         new T.Quaternion().setFromAxisAngle(
@@ -789,7 +793,8 @@ export async function makeSortie(
     }
     // Speed, low flight and buffet shake the picture.
     const low = 1 - smooth(20, 130, jet.position.y - Math.max(0, site.height(jet.position.x, jet.position.z)))
-    state.shake = Math.max(state.shake, fast * 0.16 + low * 0.14 + clamp((jet.g - 5) / 4) * 0.35)
+    const rough = fast * 0.35 + low * 0.3 + clamp((jet.g - 5) / 4) * 0.8
+    state.rumble += (rough - state.rumble) * (1 - Math.exp(-dt * 3))
   }
 
   // ---- senses for the mission rules

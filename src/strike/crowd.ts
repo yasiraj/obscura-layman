@@ -38,6 +38,15 @@ export type Actor = {
   /** Body heat for the infrared camera */
   heat: number
   hidden?: boolean
+  /** The clip on screen and its time. It follows `clip` once an earlier fade has ended. */
+  shown?: ClipName
+  at?: number
+  /** The clip being faded out, its time, and how much of it is left (1 to 0) */
+  old?: ClipName
+  oldAt?: number
+  mix?: number
+  /** Drawn with the detailed model in the last frame */
+  close?: boolean
 }
 
 /** Lamp light on the ground: picture (red), strength, and the width in metres it covers. */
@@ -62,6 +71,13 @@ mat4 personMatrix(){
   mat4 a=boneAt(joints.x,act.x)*weight+boneAt(joints.y,act.x)*(1.-weight);
   mat4 b=boneAt(joints.x,act.y)*weight+boneAt(joints.y,act.y)*(1.-weight);
   mat4 skin=a*(1.-act.z)+b*act.z;
+  if(look.w>0.){
+    // look.z holds both rows of the outgoing pose and the step between them, look.w its weight.
+    float rows=floor(look.z),r0=floor(rows/512.),r1=rows-r0*512.,t=look.z-rows;
+    mat4 o=(boneAt(joints.x,r0)*weight+boneAt(joints.y,r0)*(1.-weight))*(1.-t)
+      +(boneAt(joints.x,r1)*weight+boneAt(joints.y,r1)*(1.-weight))*t;
+    skin=skin*(1.-look.w)+o*look.w;
+  }
   float s=sin(place.w),c=cos(place.w),k=act.w;
   mat4 world=mat4(c*k,0.,-s*k,0., 0.,k,0.,0., s*k,0.,c*k,0., place.xyz,1.);
   return world*skin;
@@ -195,6 +211,20 @@ export function makeCrowd(pack: Pack, data: ArrayBuffer, atlases: T.Texture[], c
     return { person: p, levels, own: [motion, material, depth] }
   })
 
+  // Rows of a clip at a time, and the step between them
+  let row0 = 0,
+    row1 = 0,
+    between = 0
+  function rows(c: Clip, clip: ClipName, phase: number) {
+    const once = clip === 'fallBack' || clip === 'fallFront'
+    const at = (phase / c.seconds) * (once ? c.steps - 1 : c.steps)
+    const f = once ? Math.min(c.steps - 1, at) : ((at % c.steps) + c.steps) % c.steps
+    const f0 = Math.min(c.steps - 1, Math.floor(f))
+    row0 = c.from + f0
+    row1 = c.from + (once ? Math.min(c.steps - 1, f0 + 1) : (f0 + 1) % c.steps)
+    between = f - f0
+  }
+
   /** Copy the living scene into the instance buffers. `near` is the detailed-model radius. */
   function update(actors: Actor[], eye: T.Vector3, near = 60, limit = 900) {
     for (const s of sets) for (const l of s.levels) l.geometry.instanceCount = 0
@@ -205,20 +235,29 @@ export function makeCrowd(pack: Pack, data: ArrayBuffer, atlases: T.Texture[], c
       // The margin keeps the long evening shadow of someone just outside the picture.
       if (d > limit || !view.sees(a.x, a.y + 1, a.z, 14)) continue
       const { person, levels } = sets[a.model]
-      const level = levels[d < near ? 0 : 1]
+      // Leaving takes a little more distance than entering, so nobody flickers between the two models.
+      a.close = d < near * (a.close ? 1.06 : 0.97)
+      const level = levels[a.close ? 0 : 1]
       const i = level.geometry.instanceCount
       if (i >= capacity) continue
       level.geometry.instanceCount = i + 1
-      const c = person.clips[a.clip]
-      const once = a.clip === 'fallBack' || a.clip === 'fallFront'
-      const at = (a.phase / c.seconds) * (once ? c.steps - 1 : c.steps)
-      const f = once ? Math.min(c.steps - 1, at) : ((at % c.steps) + c.steps) % c.steps
-      const f0 = Math.floor(f)
-      const f1 = once ? Math.min(c.steps - 1, f0 + 1) : (f0 + 1) % c.steps
+      const clip = a.shown ?? a.clip,
+        c = person.clips[clip]
       const [place, act, look] = level.buffers
-      place.setXYZW(i, a.x, a.y, a.z, a.heading - c.heading)
-      act.setXYZW(i, c.from + f0, c.from + f1, f - f0, a.scale)
-      look.setXYZW(i, a.wound, a.heat, 0, 0)
+      // Every clip already faces +Z. The pack's own `heading` is drift in clips that stand still, so it is not used.
+      place.setXYZW(i, a.x, a.y, a.z, a.heading)
+      rows(c, clip, a.at ?? a.phase)
+      act.setXYZW(i, row0, row1, between, a.scale)
+      let z = 0,
+        w = 0
+      const mix = a.mix ?? 0
+      if (a.old && mix > 0) {
+        rows(person.clips[a.old], a.old, a.oldAt ?? 0)
+        // Three numbers in one float: 9 bits a row, 6 for the step between them.
+        z = row0 * 512 + row1 + Math.floor(between * 63.99) / 64
+        w = mix * mix * (3 - 2 * mix)
+      }
+      look.setXYZW(i, a.wound, a.heat, z, w)
     }
     for (const s of sets)
       for (const l of s.levels) {

@@ -11,6 +11,7 @@ import { makePost } from './post'
 import { lines } from './script'
 import { makePace } from './sharp'
 import { makeSortie } from './sortie'
+import { makeClock } from './steady'
 import { makeSound, voiceFiles } from './sound'
 import { stories, type StoryId } from './stories'
 import type { Flight, Tools } from './stage'
@@ -54,6 +55,7 @@ export function startGame(host: HTMLElement) {
   let last: Settings = { ...hud.settings }
   let state: 'menu' | 'loading' | 'play' | 'pause' | 'result' = 'menu'
   let ending = 0
+  let paused = 0
   let gone = false
   let chosen = hud.settings.quality
 
@@ -184,13 +186,14 @@ export function startGame(host: HTMLElement) {
     sound.pause(false)
     state = 'play'
     ending = 0
-    before = performance.now()
+    begun()
     input.start(() => pause())
     if (bench) Object.assign(window, { bench: { flight, tools, hud, input, step, craft, renderer } })
   }
   function pause() {
     if (state !== 'play') return
     state = 'pause'
+    paused = performance.now()
     input.stop()
     sound.pause(true)
     hud.pause(true)
@@ -200,7 +203,7 @@ export function startGame(host: HTMLElement) {
     state = 'play'
     hud.pause(false)
     sound.pause(false)
-    before = performance.now()
+    begun()
     input.start(() => pause())
   }
   function quit() {
@@ -260,7 +263,10 @@ export function startGame(host: HTMLElement) {
     (e) => {
       if (e.code === 'Escape' || e.code === 'KeyP') {
         if (state === 'play') pause()
-        else if (state === 'pause' && e.code === 'KeyP') resume()
+        // The press that lets go of the pointer also pauses, so it must not resume in the same breath.
+        else if (state === 'pause' && !e.repeat && performance.now() - paused > 250) resume()
+        // Otherwise the desktop app takes the key as "leave full screen".
+        if (e.code === 'Escape') e.preventDefault()
       }
     },
     { signal: events.signal },
@@ -303,8 +309,8 @@ export function startGame(host: HTMLElement) {
   function step(dt: number) {
     if (!flight || !tools) return
     renderer.info.reset()
-    // Weak computers redraw the shadows every third frame.
-    renderer.shadowMap.autoUpdate = post.quality !== 'low' || ++frames % 3 === 0
+    // Weak computers redraw the shadows every second frame.
+    renderer.shadowMap.autoUpdate = post.quality !== 'low' || ++frames % 2 === 0
     flight.update(dt)
     input.endFrame()
     if (flight.done === 'handover') {
@@ -340,14 +346,17 @@ export function startGame(host: HTMLElement) {
 
   let before = performance.now()
   let frame = 0
+  const clock = makeClock()
+  const begun = () => ((before = performance.now()), clock.reset())
   function loop(now: number) {
     if (gone) return
     frame = requestAnimationFrame(loop)
     if (state !== 'play' || bench) return
-    const ms = now - before
+    // The first frame's time can be a little older than the click that started play.
+    const ms = Math.max(0, now - before)
     before = now
     pace(ms)
-    step(Math.min(0.05, ms / 1000))
+    step(clock.tick(ms))
   }
   frame = requestAnimationFrame(loop)
 

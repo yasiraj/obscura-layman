@@ -13,6 +13,7 @@ import { makeSea } from './sea'
 import type { StrikeSound } from './sound'
 import type { Story } from './stories'
 import type { Townsfolk } from './townsfolk'
+import { sway } from './steady'
 import { clamp, random } from './util'
 import { makeWeather, type Weather } from './weather'
 
@@ -80,10 +81,15 @@ export async function makeStage<G extends Ground>(
   const eyeSpeed = new T.Vector3()
   const eyeBefore = new T.Vector3()
   const streak = new T.Vector3()
+  /** Where the camera points without the shake */
+  const still = new T.Quaternion()
+  let shaken = false
   const look = { exposure: 1, sensor: 'colour' as Sensor, seconds: 0, damage: 0, g: 1, noise: 0, drops: 0 }
   const s = {
     time: 0,
+    /** Knocks that die away, and the steady rumble of speed and rough air; both 0..1 */
     shake: 0,
+    rumble: 0,
     people: null as Townsfolk | null,
     crowd: null as Crowd | null,
     near: 60,
@@ -186,12 +192,14 @@ export async function makeStage<G extends Ground>(
       air || t.half.y < 5 ? t.position : new T.Vector3(t.position.x, (t.position.y + foot.y) / 2, t.position.z)
     effects.explode(core, type, air ? 'air' : wet ? 'water' : 'concrete')
     boom(t.position, type === 'fuel' ? 1.6 : 1)
-    if (!air)
-      effects.burn(
-        foot,
-        t.kind === 'vehicle' ? 3 : t.kind === 'ship' ? 4 : clamp(Math.max(t.half.x, t.half.z) * 0.5, 5, 16),
-        t.kind === 'vehicle' ? 90 : 260,
-      )
+    if (t.kind === 'vehicle')
+      // It rolls on a little way, so the lasting fire starts where the wreck comes to rest.
+      later(1.6, () => {
+        const { x, z } = t.position
+        effects.burn(new T.Vector3(x, Math.max(0, world.height(x, z)), z), 3, 90)
+      })
+    else if (!air)
+      effects.burn(foot, t.kind === 'ship' ? 4 : clamp(Math.max(t.half.x, t.half.z) * 0.5, 5, 16), 260)
     if (type === 'fuel' || t.id === 'workshop') {
       const n = type === 'fuel' ? 5 : 4
       for (let i = 0; i < n; i++)
@@ -346,6 +354,9 @@ export async function makeStage<G extends Ground>(
   /** Runs the simulation; the flight has already moved its own craft and camera. */
   function advance(dt: number) {
     s.time += dt
+    // Shake is only for the picture; the camera must not steer by it.
+    if (shaken) camera.quaternion.copy(still)
+    shaken = false
     for (let i = queue.length - 1; i >= 0; i--) if (queue[i].at <= s.time) queue.splice(i, 1)[0].run()
     combat.advance(dt, targets, impact)
     showShots()
@@ -361,9 +372,16 @@ export async function makeStage<G extends Ground>(
     if (dt > 0) eyeSpeed.subVectors(eye, eyeBefore).divideScalar(dt)
     eyeBefore.copy(eye)
     if (eyeSpeed.lengthSq() > 640000) eyeSpeed.set(0, 0, 0)
-    if (s.shake > 0.001) {
-      camera.rotateX((rnd() - 0.5) * s.shake * 0.02 * (camera.fov / 50))
-      camera.rotateY((rnd() - 0.5) * s.shake * 0.02 * (camera.fov / 50))
+    if (s.shake > 0.002 || s.rumble > 0.002) {
+      still.copy(camera.quaternion)
+      shaken = true
+      const lens = camera.fov / 50,
+        knock = Math.min(1.6, s.shake) * 0.0085 * lens,
+        hum = s.rumble * 0.0014 * lens,
+        t = s.time
+      camera.rotateX(sway(t, 1) * knock + sway(t * 0.45, 4) * hum)
+      camera.rotateY(sway(t, 2) * knock + sway(t * 0.4, 5) * hum)
+      camera.rotateZ(sway(t * 0.8, 3) * knock * 0.8 + sway(t * 0.3, 6) * hum)
       s.shake *= Math.exp(-dt * 3.4)
     }
     camera.updateMatrixWorld()

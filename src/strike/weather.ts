@@ -1,6 +1,7 @@
 /** Sky, sun, fog and exposure presets shared by both cockpits. */
 import * as T from 'three'
 import type { Assets } from './assets'
+import { makeHeld } from './steady'
 import { clamp, lerp, random, smooth } from './util'
 export type Weather = 'day' | 'dusk' | 'night' | 'storm'
 type Preset = {
@@ -224,14 +225,25 @@ gl_FragColor=vec4(c,1.);
     state.lamps.value = p.lamps
   }
   /** Fit the shadow box around what the camera is looking at. */
-  function follow(centre: T.Vector3, span: number) {
+  const fit = makeHeld()
+  const across = new T.Vector3(),
+    along = new T.Vector3()
+  function follow(centre: T.Vector3, wanted: number) {
     const c = sun.shadow.camera
+    // The box keeps its size for a while and moves in whole shadow texels, seen from the sun. Otherwise every edge crawls.
+    const span = fit(wanted)
     const texel = (span * 2) / sun.shadow.mapSize.x
-    const x = Math.round(centre.x / texel) * texel,
-      z = Math.round(centre.z / texel) * texel
-    sun.target.position.set(x, 0, z)
-    sun.position.set(x, 0, z).addScaledVector(direction, 900)
-    if (Math.abs(c.right - span) > span * 0.02) {
+    across.set(direction.z, 0, -direction.x).normalize()
+    along.crossVectors(direction, across)
+    const whole = (axis: T.Vector3, step: number) =>
+      Math.round((centre.x * axis.x + centre.z * axis.z) / step) * step
+    sun.target.position
+      .set(0, 0, 0)
+      .addScaledVector(across, whole(across, texel))
+      .addScaledVector(along, whole(along, texel))
+      .addScaledVector(direction, whole(direction, 4))
+    sun.position.copy(sun.target.position).addScaledVector(direction, 900)
+    if (c.right !== span) {
       c.left = c.bottom = -span
       c.right = c.top = span
       c.near = 100

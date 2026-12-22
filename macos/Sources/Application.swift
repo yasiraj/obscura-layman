@@ -1,6 +1,25 @@
 import AppKit
 import WebKit
 
+/// macOS leaves full screen on Escape. In the game Escape means pause, so there it stops at the window.
+class WorkspaceWindow: NSWindow {
+    var keepsEscape: () -> Bool = { false }
+    static func isEscape(_ event: NSEvent) -> Bool { event.type == .keyDown && event.keyCode == 53 }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        // The page still gets the key: the web view asks for it before the window's own shortcuts.
+        if Self.isEscape(event), keepsEscape() { return contentView?.performKeyEquivalent(with: event) ?? false }
+        return super.performKeyEquivalent(with: event)
+    }
+    override func keyDown(with event: NSEvent) {
+        if Self.isEscape(event), keepsEscape() { return }
+        super.keyDown(with: event)
+    }
+    override func cancelOperation(_ sender: Any?) {
+        if !keepsEscape() { super.cancelOperation(sender) }
+    }
+}
+
 @MainActor
 final class BreakwaterController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandlerWithReply {
@@ -20,7 +39,7 @@ final class BreakwaterController: NSObject, NSApplicationDelegate, NSWindowDeleg
     let defaults: UserDefaults
     let store: WKWebsiteDataStore
     let panels: PanelProvider
-    private(set) var window: NSWindow!
+    private(set) var window: WorkspaceWindow!
     private(set) var web: WKWebView!
     private(set) var section = ""
     private(set) var dialogOpen = false
@@ -64,8 +83,9 @@ final class BreakwaterController: NSObject, NSApplicationDelegate, NSWindowDeleg
         let size = NSSize(width: min(1720, max(1024, visible.width - 54)),
                           height: min(1120, max(620, visible.height - 76)))
         let frame = NSRect(origin: .zero, size: size)
-        window = NSWindow(contentRect: frame, styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                          backing: .buffered, defer: false)
+        window = WorkspaceWindow(contentRect: frame, styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                                 backing: .buffered, defer: false)
+        window.keepsEscape = { [weak self] in self?.gamePage(self?.web?.url) ?? false }
         window.title = Self.appName
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none

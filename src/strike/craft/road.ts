@@ -1086,11 +1086,26 @@ const cars: Record<string, () => Spec> = {
 }
 
 /** Lamps, rolling, and braking pitch are all driven here. */
-export const roll = (radius: number, list: number[]) => (rig: Rig, dt: number, s: State) => {
-  // Throttle 1 means about 25 m/s for road vehicles.
-  rig.clock[0] = (rig.clock[0] + (dt * s.throttle * 25) / radius) % 6.2831853
-  for (const i of list) rig.turn(i, -rig.clock[0])
-}
+export const roll =
+  (radius: number, list: number[], parts: Part[] = [], front = 2) =>
+  (rig: Rig, dt: number, s: State) => {
+    // Throttle 1 means 25 m/s for road vehicles.
+    rig.clock[0] = (rig.clock[0] + (dt * s.throttle * 25) / radius) % 6.2831853
+    // `roll` is the steering angle, right positive. Spin and steering together are one turn about a tilted axle.
+    const steer = Math.max(-0.5, Math.min(0.5, s.roll ?? 0)) / 2,
+      spin = -rig.clock[0] / 2
+    const x = Math.cos(steer) * Math.sin(spin),
+      y = -Math.sin(steer) * Math.cos(spin),
+      z = Math.sin(steer) * Math.sin(spin)
+    const size = Math.hypot(x, y, z)
+    list.forEach((id, i) => {
+      const axis = parts[id - 1]?.axis
+      if (!axis || i >= front) return rig.turn(id, -rig.clock[0])
+      // The rig reads the axis right after this, so copies may share it.
+      if (size > 1e-6) ((axis[0] = x / size), (axis[1] = y / size), (axis[2] = z / size))
+      rig.turn(id, 2 * Math.atan2(size, Math.cos(steer) * Math.cos(spin)))
+    })
+  }
 
 export function car(kind: string): Style {
   const s = cars[kind]()
@@ -1230,7 +1245,7 @@ export function car(kind: string): Style {
     parts,
     dirt: [0.1, 0.55, 1.7, 0.95],
     bump: 0.8,
-    animate: roll(s.R, [1, 2, 3, 4]),
+    animate: roll(s.R, [1, 2, 3, 4], parts),
   }
 }
 export const paints: Record<string, string[]> = {
@@ -1470,6 +1485,6 @@ export function scooter(): Style {
     half: [0.36, 0.8, 0.95],
     parts,
     dirt: [0.15, 0.3, 4, 0.8],
-    animate: roll(R, [1, 2]),
+    animate: roll(R, [1, 2], parts, 1),
   }
 }

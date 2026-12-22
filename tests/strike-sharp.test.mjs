@@ -74,3 +74,27 @@ test('one hiccup changes nothing', () => {
   for (let i = 0; i < 300; i++) pace.frame(i % 50 === 0 ? 120 : 16.7)
   assert.equal(pace.scale, 1)
 })
+/** Frames that are nearly always in time: the work piles up until one of them comes late. */
+function hitching(draw, frames = 6000) {
+  const pace = makePace(0.5)
+  let behind = 0,
+    late = 0,
+    soft = 0
+  for (let i = 0; i < frames; i++) {
+    behind = Math.max(0, behind + draw(pace.scale, i) - 16.67)
+    const miss = behind > 16.67
+    if (miss) behind -= 16.67
+    pace.frame(miss ? 33.4 : 16.7)
+    if (i > frames / 2) ((late += miss), (soft += pace.scale < 1))
+  }
+  return { late: (late / frames) * 2, soft: (soft / frames) * 2, scale: pace.scale }
+}
+test('a regular hitch costs one small step of sharpness', () => {
+  const r = hitching((s) => 3 + 16.3 * s * s)
+  assert.ok(r.late < 0.02, `${(r.late * 100).toFixed(1)}% late`)
+  assert.ok(r.scale >= 0.88)
+})
+test('a hitch that pixels do not cause leaves the picture sharp', () => {
+  const r = hitching(() => 19.5)
+  assert.ok(r.soft < 0.05, `soft for ${(r.soft * 100).toFixed(1)}% of the time`)
+})

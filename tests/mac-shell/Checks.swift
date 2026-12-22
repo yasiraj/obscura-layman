@@ -180,8 +180,18 @@ struct CheckFailure: Error, CustomStringConvertible {
 }
 
 // Stands in for the key window, so the check can hold the pointer without taking the user's focus.
-final class KeyWindow: NSWindow {
+final class KeyWindow: WorkspaceWindow {
     override var isKeyWindow: Bool { true }
+}
+
+final class Passed: @unchecked Sendable { var count = 0 }
+final class BeepResponder: NSResponder {
+    static let name = Notification.Name("EscapePassed")
+    @MainActor static let shared = BeepResponder()
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 { NotificationCenter.default.post(name: Self.name, object: nil) }
+    }
+    override func cancelOperation(_ sender: Any?) { NotificationCenter.default.post(name: Self.name, object: nil) }
 }
 
 extension Session {
@@ -272,6 +282,35 @@ extension Session {
         try await waitJS("pointer.length")
     }
 
+    // Escape pauses and resumes the game, and never reaches the part of AppKit that leaves full screen.
+    func escape() async throws {
+        let window = native.window!
+        // Stands in for NSWindow's own handling: it only runs when a key gets past the app's window class.
+        let passed = Passed()
+        let watch = NotificationCenter.default.addObserver(forName: BeepResponder.name, object: nil, queue: nil) { _ in passed.count += 1 }
+        defer { NotificationCenter.default.removeObserver(watch) }
+        window.nextResponder = BeepResponder.shared
+        func press() {
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                window.sendEvent(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                  windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
+                                                  charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!)
+            }
+        }
+        let paused = "Array.from(document.querySelectorAll('.strike-hud *')).some(e=>/^(Resume|Continue)/.test(e.textContent.trim())&&e.matches('button')&&e.offsetParent)"
+        press()
+        try await waitJS(paused)
+        try await Task.sleep(for: .milliseconds(500))
+        try check(try await js(paused) as? Bool == true, "One press paused and resumed")
+        press()
+        try await waitJS("!(" + paused + ")")
+        press()
+        try await waitJS(paused)
+        try check(passed.count == 0, "Escape passed the game window \(passed.count) times")
+        try check(!window.isMiniaturized && window.isVisible, "Escape hid the window")
+        print("Escape paused, resumed and paused again, and stayed inside the game")
+    }
+
     func flight() async throws {
         // The workspace has no use for the pointer, and the app says so.
         try await switchTo("imagery")
@@ -295,12 +334,13 @@ extension Session {
         // The first frames can outlast a request's moment, so try as often as a player would click.
         for _ in 0..<5 where try await js("!!document.pointerLockElement") as? Bool != true { try await pointer() }
         try await Task.sleep(for: .seconds(4))
-        let events = try await js("pointer.join()") as? String ?? ""
+        let events = try await js("(window.pointer ?? []).join()") as? String ?? ""
         try check(try await js("document.pointerLockElement === document.querySelector('canvas')") as? Bool == true,
                   "The game could not hold the pointer: " + events + (NSApp.isActive ? "" : ", app not active"))
         print("Pointer refused to the workspace, held for four seconds of flight")
         memory("in flight")
         try check(native.gamePage(web.url), "The page was lost in flight")
+        try await escape()
         try menu("back")
         try await until("back from the flight") { !self.native.section.isEmpty }
         try await Task.sleep(for: .seconds(3))

@@ -362,7 +362,7 @@ export function truck(): Style {
     parts,
     dirt: [0.16, 0.9, 1.2, 0.9],
     bump: 1,
-    animate: roll(R, ids),
+    animate: roll(R, ids, parts),
   }
 }
 
@@ -774,12 +774,12 @@ export function launcher(): Style {
     tint: '#74785c',
     dirt: [0.22, 1.1, 1.1, 0.85],
     bump: 1.2,
-    animate: roll(R, ids),
+    animate: roll(R, ids, parts),
   }
 }
 export function radar(): Style {
   const { sheet, k, parts, ids, paint, solid, E, R } = carrier(9.6)
-  const drive = roll(R, ids)
+  const drive = roll(R, ids, parts)
   k.add(box(2.5, 1.35, 3.0, 0.06), { ...paint, view: undefined }, [0, 2.12, -0.55])
   for (let i = 0; i < 5; i++)
     k.add(box(0.04, 1.2, 0.07, 0.01), { ...solid, mirror: true }, [1.265, 2.12, -1.9 + i * 0.68])

@@ -1,6 +1,7 @@
 /** Port Amara: an invented tropical island port. Layout in city/plan.ts, looks in the sibling files. */
 import * as T from 'three'
 import type { City, Context, Target } from './contract'
+import { parkedCars } from './driving'
 import { clamp, random, smooth } from './util'
 import { makeBuildings } from './city/buildings'
 import { EXTENT, KERB, QUAY, Style, depth, makePlan } from './city/plan'
@@ -450,6 +451,7 @@ export function makeCity(ctx: Context): City {
     extent: EXTENT,
     walks: plan.walks,
     roads: plan.roads,
+    parked: parkedCars(plan.props),
     height: plan.height,
     blocked: (x, z) => plan.blocked(x, z),
     roof(x, z) {
