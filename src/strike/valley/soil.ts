@@ -1,7 +1,7 @@
 /** How the valley's ground looks: tiles merged into a few meshes, a painted map of roads and fields, and the rock, meadow, scree and snow shader. */
 import * as T from 'three'
 import type { Assets } from '../assets'
-import { noise } from '../site/terrain'
+import { SKYLIGHT, noise } from '../site/terrain'
 import { canvasTexture, clamp, random, smooth } from '../util'
 import { COAST, RAIL, halfWidth, river, type makeLand } from './land'
 import { PLACES, RUNWAY, SPAN, type Pad, type valleyPlan } from './plan'
@@ -320,7 +320,7 @@ export function groundMaterial(assets: Assets, maps: { ways: T.Texture; life: T.
       'concrete_floor_worn_001_col',
     ].map((n) => {
       const c = assets.material[n].clone()
-      c.anisotropy = 3
+      c.anisotropy = n === 'aerial_grass_rock_col' ? 8 : 4
       return [n, c]
     }),
   )
@@ -349,59 +349,65 @@ export function groundMaterial(assets: Assets, maps: { ways: T.Texture; life: T.
         '#include <common>',
         `#include <common>
 varying vec4 vLook;varying vec3 vAt,vUp;uniform sampler2D grassC,grassN,rockC,rockN,sandC,tarC,slabC,ways,life;uniform float rain,lamps,seconds;vec3 bent,glow;float wet,snow,damp;
-vec3 calm(vec3 c,float k){return mix(c,vec3(dot(c,vec3(.3,.55,.15))),k);}`,
+vec3 calm(vec3 c,float k){return mix(c,vec3(dot(c,vec3(.3,.55,.15))),k);}
+// Lookups that only some places need, kept a little sharper than the card would choose.
+vec2 sx,sy;vec3 see(sampler2D m,vec2 p,float d){return textureGrad(m,p/d,sx/d*.8,sy/d*.8).rgb;}
+// Broad tints need no stretch filtering, so one plain lookup does.
+float foot;vec3 tint(sampler2D m,vec2 p,float d){return textureLod(m,p/d,foot-log2(d)).rgb;}`,
       )
       .replace(
         '#include <color_fragment>',
         `vec3 U=normalize(vUp);vec2 g=vAt.xz;float dist=length(cameraPosition-vAt),far=smoothstep(250.,1700.,dist);
 vec3 bl=pow(abs(U),vec3(4.));bl/=bl.x+bl.y+bl.z;
-vec2 sx=dFdx(g),sy=dFdy(g);
-float big=texture2D(grassC,g/410.).g,wide=texture2D(rockC,g/1310.+.3).g*2.2,patchy=texture2D(rockC,g/530.+.3).g*2.2;
+sx=dFdx(g);sy=dFdy(g);foot=9.7+.25*log2(max(dot(sx,sx),1e-8)*max(dot(sy,sy),1e-8));
+float big=tint(grassC,g,410.).g,wide=tint(rockC,g+393.,1310.).g*2.2,patchy=tint(rockC,g+159.,530.).g*2.2;
 // Rock: cut into beds that dip a little, so ledges run on along the whole canyon.
 float steep=smoothstep(.83,.62,U.y+(patchy-.24)*.42);
 vec2 gx=vec2(vAt.z,vAt.y)/38.,gz=vec2(vAt.x,vAt.y)/38.,ax=dFdx(gx),ay=dFdy(gx),bx=dFdx(gz),by=dFdy(gz);
-vec3 low=calm(texture2D(rockC,g/43.).rgb,.3),rock=low,nx=vec3(0.),nz=vec3(0.);float dip=vAt.y+g.x*.045-g.y*.03,bed=dip+13.*sin(g.x/290.+1.3*sin(g.y/410.))+9.*sin(g.y/173.+g.x/530.),cut=0.;
-if(steep>.004){vec3 rx=vec3(0.),rz=vec3(0.);if(dist<1400.){if(bl.x>.06){rx=textureGrad(rockC,gx,ax,ay).rgb;nx=textureGrad(rockN,gx,ax,ay).rgb-.5;}if(bl.z>.06){rz=textureGrad(rockC,gz,bx,by).rgb;nz=textureGrad(rockN,gz,bx,by).rgb-.5;}}
+float high=smoothstep(330.,720.,vAt.y+(patchy-.24)*240.),under=vLook.x,scree=smoothstep(.93,.80,U.y+(patchy-.24)*.35)*(1.-under*.7)*smoothstep(4.,14.,vAt.y);scree=max(scree,high*.75);
+float shoal=smoothstep(4.4,2.2,vAt.y+(patchy-.24)*6.);
+vec3 low=vec3(.28);if(steep+scree+shoal>.004||vAt.y>380.)low=calm(see(rockC,g,43.),.3);vec3 rock=low,nx=vec3(0.),nz=vec3(0.);float dip=vAt.y+g.x*.045-g.y*.03,bed=dip+13.*sin(g.x/290.+1.3*sin(g.y/410.))+9.*sin(g.y/173.+g.x/530.),cut=0.;
+if(steep>.004){vec3 rx=vec3(0.),rz=vec3(0.);if(dist<1300.){if(bl.x>.06){rx=textureGrad(rockC,gx,ax,ay).rgb;nx=textureGrad(rockN,gx,ax,ay).rgb-.5;}if(bl.z>.06){rz=textureGrad(rockC,gz,bx,by).rgb;nz=textureGrad(rockN,gz,bx,by).rgb-.5;}}
 // A second, larger print breaks the repeat that shows from afar.
-vec3 huge=(texture2D(rockC,vec2(g.y*.5+g.x*.15,dip*1.5)/233.).rgb*bl.x+texture2D(rockC,vec2(g.x*.5+g.y*.15,dip*1.5)/233.+.37).rgb*(bl.z+bl.y));
+// One of its two faces is enough; they change over where the rock is seen edge-on.
+float side=smoothstep(.35,.65,bl.x/(bl.x+bl.z+bl.y*.5+1e-4));vec3 huge=vec3(0.);vec2 h1=vec2(g.y*.5+g.x*.15,dip*1.5)/233.,h2=vec2(g.x*.5+g.y*.15,dip*1.5)/233.+.37,hx=dFdx(h1)*.8,hy=dFdy(h1)*.8,jx=dFdx(h2)*.8,jy=dFdy(h2)*.8;
+if(side>0.)huge+=textureGrad(rockC,h1,hx,hy).rgb*side;if(side<1.)huge+=textureGrad(rockC,h2,jx,jy).rgb*(1.-side);
 rock=calm(mix(rx*bl.x+rz*bl.z+low*bl.y,huge,.42+.58*smoothstep(200.,1300.,dist)),.6);
-if(far>.01)rock=mix(rock,calm(texture2D(rockC,vec2(g.x*.8+g.y,vAt.y*1.9)/910.+.11).rgb,.6),far*.42);
-float coarse=texture2D(rockC,vec2((g.x+g.y)/900.,bed/115.)).g,fine=textureLod(rockC,vec2((g.x-g.y)/420.,bed/21.),min(6.,1.5+dist/700.)).g;
+if(far>.01){vec2 v=vec2(g.x*.8+g.y,vAt.y*1.9)/910.+.11;rock=mix(rock,calm(textureLod(rockC,v,max(0.,foot-9.8)).rgb,.6),far*.42);}
+float coarse=textureLod(rockC,vec2((g.x+g.y)/900.,bed/115.),max(0.,foot-7.8)).g,fine=textureLod(rockC,vec2((g.x-g.y)/420.,bed/21.),min(6.,1.5+dist/700.)).g;
 float bands=smoothstep(.13,.36,coarse);cut=(fine-.22)*(1.-smoothstep(900.,5000.,dist)*.6);
 rock*=mix(vec3(1.30,1.30,1.36),vec3(2.35,2.06,1.70),bands)*mix(.62+1.9*fine,.36+3.1*fine,smoothstep(150.,900.,dist));
 // Water stains hang from the ledges.
-float streak=(textureGrad(rockC,vec2(g.y/31.,vAt.y/340.),vec2(sx.y/31.,ax.y*.11),vec2(sy.y/31.,ay.y*.11)).g*bl.x+textureGrad(rockC,vec2(g.x/31.,vAt.y/340.),vec2(sx.x/31.,ax.y*.11),vec2(sy.x/31.,ay.y*.11)).g*bl.z)/max(.05,bl.x+bl.z);rock*=mix(.80,1.06,smoothstep(.13,.27,streak));
+float streak=textureLod(rockC,side>.5?vec2(g.y/31.,vAt.y/340.):vec2(g.x/31.,vAt.y/340.),max(0.,foot-6.5)).g;streak=mix(.27,streak,smoothstep(0.,.3,abs(side-.5)));rock*=mix(.80,1.06,smoothstep(.13,.27,streak));
 // Lichen and grass on every small step
 rock=mix(rock,calm(rock,.2)*vec3(.72,.86,.52),smoothstep(.45,.68,U.y+(fine-.2)*.9)*.55*smoothstep(640.,380.,vAt.y));}
-vec3 grass=mix(texture2D(grassC,g/23.).rgb,texture2D(grassC,g.yx/97.+.4).rgb,.35+.4*far);
+vec3 grass=vec3(0.);if(steep<.996){grass=textureGrad(grassC,g.yx/97.+.4,sx.yx/121.,sy.yx/121.).rgb;if(far<1.)grass=mix(see(grassC,g,23.),grass,.2+.8*far);}
 float lush=smoothstep(.16,.36,patchy*.6+wide*.4+big*.5-.05);
 grass=calm(grass,.22)*mix(vec3(1.16,1.03,.72),vec3(.56,.80,.42),lush)*(.60+2.0*big);
 // High pastures turn thin and yellow, then to stones.
-float high=smoothstep(330.,720.,vAt.y+(patchy-.24)*240.);grass=mix(grass,calm(grass,.35)*vec3(1.25,1.08,.86),high*.8);
-float under=vLook.x;grass=mix(grass,vec3(.034,.045,.021)*(.55+4.*texture2D(grassC,g/37.).g)*(.7+1.3*patchy),under*mix(.72,.93,far));
-float scree=smoothstep(.93,.80,U.y+(patchy-.24)*.35)*(1.-under*.7)*smoothstep(4.,14.,vAt.y);scree=max(scree,high*.75);
+grass=mix(grass,calm(grass,.35)*vec3(1.25,1.08,.86),high*.8);
+if(under>.004&&steep<.996)grass=mix(grass,vec3(.034,.045,.021)*(.55+4.*see(grassC,g,37.).g)*(.7+1.3*patchy),under*mix(.72,.93,far));
 vec3 c=mix(mix(grass,low*vec3(1.05,1.0,.93)*(.75+1.1*patchy),scree*.8),rock,steep);
-vec3 grit=calm(texture2D(sandC,g/13.).rgb,.45);
-float shoal=smoothstep(4.4,2.2,vAt.y+(patchy-.24)*6.);
+vec2 q=g/${MAP.toFixed(1)}+.5;vec3 man=vec3(0.),own=vec3(0.);if(q.x>0.&&q.y>0.&&q.x<1.&&q.y<1.){man=textureGrad(ways,q,sx/${MAP.toFixed(1)},sy/${MAP.toFixed(1)}).rgb;own=textureGrad(life,q,sx/${MAP.toFixed(1)},sy/${MAP.toFixed(1)}).rgb;}
+bool built=man.r+man.g+man.b>.01;vec3 grit=vec3(0.);if(shoal>.002||built||own.b>.08)grit=calm(see(sandC,g,13.),.45);
 c=mix(c,mix(grit*vec3(1.05,1.02,.97),low*1.15,.55)*(.75+.9*patchy),shoal*(1.-steep*.7));
-float rub=texture2D(rockC,g/137.).g+texture2D(rockN,g/61.).r*.25-.33;
+snow=0.;if(vAt.y>380.){float rub=tint(rockC,g,137.).g+tint(rockN,g,61.).r*.25-.33;
 snow=smoothstep(610.,790.,vAt.y+(patchy-.24)*260.+rub*520.)*smoothstep(.60,.74,U.y+rub*.75+smoothstep(760.,1200.,vAt.y)*.10);
-c=mix(c,vec3(.74,.78,.83)*(.86+.7*(low.g)),snow);
-damp=0.;glow=vec3(0.);vec2 q=g/${MAP.toFixed(1)}+.5;
-if(q.x>0.&&q.y>0.&&q.x<1.&&q.y<1.){vec3 man=texture2D(ways,q).rgb,own=texture2D(life,q).rgb;
-float hay=own.g*(1.-steep),mud=own.b*(1.-steep);c=mix(c,calm(texture2D(grassC,g/19.).rgb,.3)*mix(vec3(1.0,1.18,.55),vec3(2.1,1.72,.86),step(.5,fract(own.g*3.7))),smoothstep(.08,.3,hay)*.75);c=mix(c,grit*vec3(.42,.32,.24),smoothstep(.1,.35,mud)*.85);
-float edge=(textureGrad(rockC,g/29.,sx/29.,sy/29.).g+textureGrad(grassC,g/17.,sx/17.,sy/17.).g-.23)*2.4,worn=textureGrad(sandC,g/71.,sx/71.,sy/71.).r;
+c=mix(c,vec3(.74,.78,.83)*(.86+.7*(low.g)),snow);}
+damp=0.;glow=vec3(0.);
+if(built||own.r+own.g+own.b>.01){float hay=own.g*(1.-steep),mud=own.b*(1.-steep);if(hay>.08)c=mix(c,calm(see(grassC,g,19.),.3)*mix(vec3(1.0,1.18,.55),vec3(2.1,1.72,.86),step(.5,fract(own.g*3.7))),smoothstep(.08,.3,hay)*.75);c=mix(c,grit*vec3(.42,.32,.24),smoothstep(.1,.35,mud)*.85);
+if(built){float edge=(textureGrad(rockC,g/29.,sx/29.,sy/29.).g+textureGrad(grassC,g/17.,sx/17.,sy/17.).g-.23)*2.4,worn=textureGrad(sandC,g/71.,sx/71.,sy/71.).r;
 c=mix(c,calm(grit,.2)*vec3(.80,.72,.62)*(.5+1.4*worn),smoothstep(.2,.5,man.b*1.7+edge*.7)*.85);
 c=mix(c,calm(textureGrad(slabC,g/8.5,sx/8.5,sy/8.5).rgb,.5)*vec3(1.22,1.18,1.1)*(.45+1.3*worn),smoothstep(.3,.55,man.g+edge*.3));
 float tar=smoothstep(.35,.6,man.r);c=mix(c,textureGrad(tarC,g/9.,sx/9.,sy/9.).rgb*(.7+worn*.8),tar);
-damp=rain*smoothstep(.3,.6,max(man.r,man.g))*smoothstep(.17,.13,worn);
+damp=rain*smoothstep(.3,.6,max(man.r,man.g))*smoothstep(.17,.13,worn);}
 glow=c*vec3(1.,.60,.28)*own.r*3.4*lamps;}
 // Stones and tufts close by, or the ground looks smeared at speed.
 float near=smoothstep(520.,70.,dist);vec2 grain=vec2(0.);if(near>.01){mat2 T1=mat2(.083,.031,-.031,.083),T2=mat2(.21,-.27,.27,.21);grain=(textureGrad(rockN,T1*g,T1*sx,T1*sy).rg-.5)*near*(1.-steep);float f2=textureGrad(sandC,T2*g,T2*sx,T2*sy).g;c*=mix(1.,clamp((1.+1.1*grain.x-.8*grain.y)*(.42+2.*f2),.5,1.5),near*(1.-steep*.6));}
 wet=smoothstep(2.6,.3,vAt.y+(patchy-.24)*3.);c*=1.-.6*wet;c=mix(c,vec3(.025,.033,.018),smoothstep(1.2,-.4,vAt.y)*steep);
 c*=1.-rain*.24-damp*.35;
 diffuseColor.rgb=c;
-vec2 tn=(texture2D(grassN,g/23.).rg-.5)*2.*(1.-steep)*.8*(1.-snow*.6);
+vec2 tn=vec2(0.);if(dist<1700.&&steep<.996)tn=(see(grassN,g,23.).rg-.5)*2.*(1.-steep)*.8*(1.-snow*.6)*(1.-far);
 bent=normalize(U+vec3(tn.x+grain.x*1.4,0.,-tn.y-grain.y*1.4)+steep*2.2*(vec3(0.,nx.y,nx.x)*bl.x+vec3(nz.x,nz.y,0.)*bl.z)+vec3(0.,cut*1.8*steep,0.));`,
       )
       .replace(
@@ -409,6 +415,7 @@ bent=normalize(U+vec3(tn.x+grain.x*1.4,0.,-tn.y-grain.y*1.4)+steep*2.2*(vec3(0.,
         'float roughnessFactor=mix(mix(.96,.60,rain),.34,wet);roughnessFactor=mix(roughnessFactor,.1,damp);',
       )
       .replace('#include <normal_fragment_maps>', 'normal=normalize(mat3(viewMatrix)*bent);')
+      .replace('#include <lights_fragment_maps>', SKYLIGHT)
       .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance+=glow;')
       // Mountains shade each other over kilometres, far outside the shadow map.
       .replace(

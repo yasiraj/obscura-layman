@@ -19,6 +19,7 @@ import { makeWeather, type Weather } from './weather'
 export type Ground = Scenery & {
   height(x: number, z: number): number
   roof?(x: number, z: number): number
+  wake?(at: T.Vector3, reach: number): Target[]
   shore: T.Texture
   extent: number
 }
@@ -237,10 +238,26 @@ export async function makeStage<G extends Ground>(
     effects.explode(i.at, w === 'cannon' ? 'cannon' : w === 'bomb' ? 'bomb' : 'small', i.surface)
     if (w !== 'cannon') boom(i.at, w === 'bomb' ? 1.4 : 0.8)
     let useful = false
+    // Any building can be brought down, but only by hitting it: a blast next door scars it and no more.
+    if (world.wake && i.surface !== 'air') targets.push(...world.wake(i.at, rule.radius))
+    let struck = i.hit
+    if (!struck && world.wake) {
+      let near = 4
+      for (const t of targets) {
+        if (t.kind !== 'building' || t.hp <= 0) continue
+        const d = gap(i.at, t)
+        if (d < near) ((near = d), (struck = t))
+      }
+    }
     for (const t of [...targets]) {
-      if (t.hp <= 0 || (t.side === from && t !== i.shot.target)) continue
-      const d = t === i.hit ? 0 : gap(i.at, t)
+      if (t.hp <= 0 || (t.side === from && t !== i.shot.target && t !== struck)) continue
+      const d = t === struck ? 0 : gap(i.at, t)
       if (d >= rule.radius) continue
+      if (t !== struck && t.id.startsWith('block-')) {
+        const most = t.hp - t.maxHp * 0.3
+        if (most > 0.5) damage(t, Math.min(most, blastDamage(d, rule) * 0.3), i.at, from, i)
+        continue
+      }
       if (from === 'friendly' && t.side !== 'civilian') useful = true
       damage(t, (d ? blastDamage(d, rule) : rule.damage) * i.shot.power, i.at, from, i)
     }
@@ -356,7 +373,7 @@ export async function makeStage<G extends Ground>(
     world.update(dt, s.time, eye)
     // At jet speed the true streaks would fill the sky, so they are held to a storm-wind length.
     effects.rain(rain, streak.copy(eyeSpeed).clampLength(0, 42))
-    effects.update(dt, camera)
+    effects.update(dt, camera, post.height)
     if (s.crowd && s.people) s.crowd.update(s.people.people, eye, s.near, s.limit)
     if (s.quiet) return
     look.seconds = s.time

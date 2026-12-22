@@ -530,7 +530,7 @@ export function makeSite(ctx: Context): Site {
   }
 
   // ---- close cover: tufts, shrubs and stones in a square that wraps round the eye and shrinks away with distance
-  const cover = { eye: { value: new T.Vector3() } }
+  const cover = { eye: { value: new T.Vector3() }, patches: [] as { mesh: T.Mesh; reach: number }[] }
   {
     const heights = land.heights()
     disposables.push(heights)
@@ -604,6 +604,7 @@ vec3 objectNormal=normal;objectNormal.xz=yaw*objectNormal.xz;`,
       mesh.frustumCulled = false
       mesh.receiveShadow = true
       mesh.name = 'cover' + box
+      cover.patches.push({ mesh, reach: box / 2 })
       root.add(mesh)
       disposables.push(geo, look)
     }
@@ -763,6 +764,14 @@ vec3 objectNormal=normal;objectNormal.xz=yaw*objectNormal.xz;`,
     defences: { launchers: launchers.map(top), radars: radars.map(top), guns: guns.map(top) },
     update(dt, _seconds, eye) {
       cover.eye.value.copy(eye)
+      // Out at sea or high up every plant has shrunk to nothing, so the whole patch can be skipped.
+      for (const { mesh, reach } of cover.patches) {
+        let top = -100
+        for (let i = -3; i <= 3; i++)
+          for (let j = -3; j <= 3; j++)
+            top = Math.max(top, land.height(eye.x + (i / 3) * reach, eye.z + (j / 3) * reach))
+        mesh.visible = top > 0 && eye.y - top < reach + 25
+      }
       wet.value = land.rain.value = sky.state.preset.rain
       for (const t of steps) t.step(dt)
       spin.value += dt * (0.75 + 0.35 * sky.state.preset.wind)

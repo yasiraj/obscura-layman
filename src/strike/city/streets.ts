@@ -116,7 +116,8 @@ export function makeStreets(ctx: Context, plan: Plan, shared: Shared) {
 int k=int(vInfo.x+.5);vec2 p=vW.xz,l=vCell.xy,hs=vCell.zw;float e=min(hs.x-abs(l.x),hs.y-abs(l.y)),far=length(cameraPosition-vW),w=max(fwidth(l.x)+fwidth(l.y),1e-4)*.7,rough=.93,ao=1.;
 vec2 bump=vec2(0.);vec4 n=nz(p*.0083),n2=nz(p*.041),n3=nz(p*.19);vec3 alb;float close=smoothstep(60.,12.,far);
 if(k<=1||k==13){
- vec3 a=two(asphaltMap,p,5.);alb=a*vec3(1.18,1.16,1.15)*mix(.62,1.24,n.r)*mix(.86,1.1,n2.r);
+ // From high up the cracks of the repeated picture would draw lines across the town, so they settle into its mean tone.
+ vec3 a=two(asphaltMap,p,5.);a=mix(a,textureLod(asphaltMap,p/5.,8.).rgb,smoothstep(.03,.22,w)*.75);alb=a*vec3(1.18,1.16,1.15)*mix(.62,1.24,n.r)*mix(.86,1.1,n2.r);
  bump=bumpOf(asphaltBump,p/5.)*.5*close;
  vec2 c=floor(l/vec2(6.3,2.9)+vInfo.z*40.);vec2 f=fract(l/vec2(6.3,2.9)+vInfo.z*40.);float pick=h1(c+vInfo.z*91.);
  float slabs=step(.88,pick)*step(.12,f.x)*step(f.x,.4+pick*.5)*step(.1,f.y)*step(f.y,.85);alb=mix(alb,alb*mix(.5,1.35,fract(pick*37.)),slabs*.8);
@@ -142,7 +143,7 @@ else if(k==10){vec2 q=vec2(p.x+p.y,vW.y);alb=texture2D(slabMap,q/5.).rgb*(.55+.6
 else if(k==7||k==8){
  alb=two(grassMap,p,9.)*vec3(.62,.98,.75)*mix(.6,1.15,n.r)*mix(.8,1.1,n3.r);float dirt=smoothstep(.56,.72,n2.g*.5+n.a*.5);alb=mix(alb,vec3(.3,.235,.16)*(.7+.5*n3.r),dirt*.75);
  if(k==7){vec2 q=abs(l);float way=min(min(q.x,q.y),abs(length(l*vec2(1.,hs.x/hs.y))-hs.x*.55));alb=mix(alb,texture2D(paverMap,p/2.6).rgb*1.55,smoothstep(1.55,1.35,way));}
- else{vec2 o=abs(l)-(hs-5.);float d=max(o.x,o.y);float stripe=step(.5,fract(l.x/11.));vec3 g=vec3(.105,.185,.06)*(.86+.2*stripe)*mix(.7,1.2,n2.r);g=mix(g,vec3(.3,.24,.16),smoothstep(.55,.75,n2.g+smoothstep(9.,0.,length(vec2(abs(l.x)-(hs.x-8.),l.y)))*.35)*.7);
+ else{vec2 o=abs(l)-(hs-5.);float d=max(o.x,o.y);float stripe=step(.5,fract(l.x/11.));vec3 g=vec3(.105,.185,.06)*(.86+.2*stripe)*mix(.7,1.2,n2.r);g=mix(g,vec3(.3,.24,.16),smoothstep(.62,.9,n2.g+smoothstep(9.,0.,length(vec2(abs(l.x)-(hs.x-8.),l.y)))*.35)*.7);
   float ln=max(band(d,-.09,.09,w),max(band(l.x,-.07,.07,w)*step(d,0.),band(abs(length(l)-7.),-.08,.08,w)));ln=max(ln,band(max(abs(abs(l.x)-(hs.x-5.))-9.,abs(l.y)-12.),-.08,.08,w)*step(d,0.));alb=mix(d<1.5?g:alb,vec3(.6),ln*.75);}
  if(e<.28)alb=vec3(.4,.39,.36);else if(e<3.2)alb=texture2D(paverMap,p/2.1).rgb*1.5*mix(.7,1.1,n.r);
 }else if(k==11){float b=p.y/.19,id=floor(b);alb=mix(vec3(.2,.155,.115),vec3(.33,.29,.24),h1(vec2(id,floor(p.x/3.+h1(vec2(id))*5.))))*(.6+.6*nz(vec2(p.x*.05,p.y*1.3)).g);alb*=1.-.75*band(fract(b),-.02,.12,max(fwidth(b),.001));rough=.8;alb*=1.-.4*cityWet;}

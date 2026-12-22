@@ -28,8 +28,11 @@ export function makeSea(assets: Assets, shore: T.Texture, extent: number) {
     ),
   )
   geometry.setIndex(index)
+  // Waves need little stretch filtering; the full amount costs more than the rest of the water together.
+  const waves = assets.spectrum.clone()
+  waves.anisotropy = 4
   const u = {
-    waves: { value: assets.spectrum },
+    waves: { value: waves },
     shore: { value: shore },
     extent: { value: extent },
     seconds: { value: 0 },
@@ -50,7 +53,8 @@ export function makeSea(assets: Assets, shore: T.Texture, extent: number) {
     Object.assign(s.uniforms, u)
     const common = `uniform sampler2D waves,shore;uniform float extent,seconds,wind;varying vec3 vSea;
 vec3 wv(vec2 p,float d,vec2 v){return (texture2D(waves,(p+v*seconds)/d).rgb-.5);}
-float bed(vec2 p){vec2 q=p/extent+.5;if(q.x<0.||q.y<0.||q.x>1.||q.y>1.)return 1.;return texture2D(shore,q).r;}`
+vec3 wg(vec2 p,float d,vec2 v,vec2 x,vec2 y){return textureGrad(waves,(p+v*seconds)/d,x/d,y/d).rgb-.5;}
+float bed(vec2 p){vec2 q=p/extent+.5;if(q.x<0.||q.y<0.||q.x>1.||q.y>1.)return 1.;return textureLod(shore,q,0.).r;}`
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n' + common).replace(
       '#include <begin_vertex>',
       `vec3 transformed=position;vec2 g=position.xz+modelMatrix[3].xz;float far=1.-smoothstep(300.,1800.,length(position.xz));
@@ -65,16 +69,20 @@ vSea=vec3(g.x,transformed.y,g.y);`,
       )
       .replace(
         '#include <color_fragment>',
-        `vec2 g=vSea.xz;float dist=length(cameraPosition-vSea);float depth=bed(g);
-vec3 a=wv(g,330.,vec2(3.1,-4.2)),b=wv(g,92.,vec2(-2.4,-1.8)),c1=wv(g,31.,vec2(1.2,.9)),d1=wv(g,9.7,vec2(-.7,.5)),e1=wv(g,1900.,vec2(4.,-5.));
-float nearMix=1.-smoothstep(120.,900.,dist);
-float reef=wv(g,210.,vec2(0.)).b+wv(g,57.,vec2(0.)).r*.6;
-float clear=1.-smoothstep(.0,.95,depth+reef*.42*smoothstep(.04,.3,depth));
+        `vec2 g=vSea.xz,gx=dFdx(g),gy=dFdy(g);float dist=length(cameraPosition-vSea);
+#ifdef USE_FOG
+// Water that is all haze needs no waves.
+float slant=(cameraPosition.y-vSea.y)/dist;if(max(exp(-max(slant,0.)*24.)*smoothstep(150.,1900.,dist),smoothstep(3500.,24000.,vFogDepth))>.995){gl_FragColor=vec4(fogColor,1.);return;}
+#endif
+float depth=bed(g);
+vec3 a=wv(g,330.,vec2(3.1,-4.2)),b=wv(g,92.,vec2(-2.4,-1.8)),c1=wv(g,31.,vec2(1.2,.9)),d1=vec3(0.),e1=wv(g,1900.,vec2(4.,-5.));
+float nearMix=1.-smoothstep(120.,900.,dist);if(dist<1300.)d1=wg(g,9.7,vec2(-.7,.5),gx,gy)*smoothstep(1300.,800.,dist);
+float clear=0.;if(depth<.999){float reef=wg(g,210.,vec2(0.),gx,gy).b+wg(g,57.,vec2(0.),gx,gy).r*.6;clear=1.-smoothstep(.0,.95,depth+reef*.42*smoothstep(.04,.3,depth)*smoothstep(1.,.85,depth));}
 vec3 sandy=mix(shallow,shallow*1.35+vec3(.05,.06,.035),smoothstep(.2,.0,depth));
 diffuseColor.rgb=mix(deep*(1.+e1.b*.7),sandy,clear*clear*.8);
-float surf=(.45+.55*smoothstep(-.12,.3,b.b+c1.r*.6))*smoothstep(.1,.0,depth+.035*sin(depth*95.-seconds*1.1+b.r*7.)+c1.b*.05);
+float surf=0.;if(depth<.2)surf=(.45+.55*smoothstep(-.12,.3,b.b+c1.r*.6))*smoothstep(.1,.0,depth+.035*sin(depth*95.-seconds*1.1+b.r*7.)+c1.b*.05);
 float caps=smoothstep(.36,.62,(a.b+b.b*.9+c1.b*.6+d1.b*.35)*wind*.55+.06*wind)*smoothstep(.25,.6,depth)*mix(1.,.22,smoothstep(250.,1500.,dist));
-seaFoam=clamp(surf*(.55+d1.b*1.6+c1.r)+caps*(.35+d1.r*2.2+wv(g,4.1,vec2(.3,-.2)).g*1.6),0.,1.);
+seaFoam=0.;if(surf+caps>.002){float froth=0.;if(caps>.002&&dist<1300.)froth=wg(g,4.1,vec2(.3,-.2),gx,gy).g*1.6;seaFoam=clamp(surf*(.55+d1.b*1.6+c1.r)+caps*(.35+d1.r*2.2+froth),0.,1.);}
 diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.8,.86,.87),seaFoam);`,
       )
       .replace(
@@ -94,14 +102,16 @@ diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.8,.86,.87),seaFoam);`,
         '#include <normal_fragment_maps>',
         `vec2 tilt=a.rg*.34+b.rg*.42+c1.rg*.4*(.4+.6*nearMix)+d1.rg*.34*nearMix+e1.rg*.1;tilt*=(.42+.34*wind)*mix(.4,1.,smoothstep(0.,.3,depth));
 // Facets that would mirror the underside of the sky are hidden behind nearer waves at grazing angles.
-vec3 toEye=normalize(cameraPosition-vSea);tilt*=clamp(toEye.y*2.6+.2,.2,1.);float lean=dot(tilt,toEye.xz);tilt-=toEye.xz*min(0.,lean+toEye.y*.4)/max(.2,dot(toEye.xz,toEye.xz));
+vec3 toEye=normalize(cameraPosition-vSea);tilt*=clamp(toEye.y*2.6+.2,.2,1.);float lean=dot(tilt,toEye.xz);lean+=toEye.y*.4;tilt-=toEye.xz*.5*(lean-sqrt(lean*lean+.02*toEye.y*toEye.y+.0002))/max(.2,dot(toEye.xz,toEye.xz));
 normal=normalize((viewMatrix*vec4(normalize(vec3(-tilt.x,1.,-tilt.y)),0.)).xyz);`,
       )
   }
   const mesh = new T.Mesh(geometry, material)
   mesh.frustumCulled = false
   mesh.receiveShadow = true
-  mesh.renderOrder = -10
+  // After the land, ships and buildings, so hidden water is never shaded.
+  mesh.renderOrder = 900
+  material.addEventListener('dispose', () => waves.dispose())
   const update = (t: number, eye: T.Vector3, sky: Sky) => {
     mesh.position.set(Math.round(eye.x / 4) * 4, -0.4, Math.round(eye.z / 4) * 4)
     u.seconds.value = t

@@ -51,6 +51,8 @@ export interface City extends Scenery {
   blocked(x: number, z: number): boolean
   /** Top of the building over a point, or far below ground where there is none. */
   roof(x: number, z: number): number
+  /** Ordinary buildings within reach of a hit become targets here; each is returned once. */
+  wake(at: T.Vector3, reach: number): Target[]
   /** 0 = land/shallows .. 1 = deep water, over `extent` metres centred on the origin, for makeSea(). */
   shore: T.Texture
   extent: number
@@ -136,7 +138,8 @@ export interface Effects {
   wound(at: T.Vector3, direction: T.Vector3, size: number): void
   /** 0 none .. 1 heavy, falling around the eye, streaked by its velocity. */
   rain(amount: number, eyeVelocity: T.Vector3): void
-  update(dt: number, camera: T.Camera): void
+  /** lines = height of the drawn scene in pixels, so thin streaks keep their width */
+  update(dt: number, camera: T.Camera, lines?: number): void
   clear(): void
   dispose(): void
 }

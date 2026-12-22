@@ -73,12 +73,16 @@ export function startGame(host: HTMLElement) {
   }
   function resize() {
     const q = quality()
-    const ratio = wanted() * sharp.scale
+    const size = (ratio: number): [number, number] => [
+      Math.max(320, Math.round(innerWidth * ratio)),
+      Math.max(180, Math.round(innerHeight * ratio)),
+    ]
+    const scene = wanted() * sharp.scale
+    // The last step always draws at screen resolution, so grain and edges stay crisp.
+    const out = size(Math.max(scene, Math.min(devicePixelRatio, q === 'low' ? 1.5 : 2)))
     renderer.setPixelRatio(1)
-    const w = Math.max(320, Math.round(innerWidth * ratio)),
-      h = Math.max(180, Math.round(innerHeight * ratio))
-    renderer.setSize(w, h, false)
-    post.resize(w, h, q)
+    renderer.setSize(...out, false)
+    post.resize(...size(scene), q, ...out)
     if (flight) {
       flight.stage.camera.aspect = innerWidth / innerHeight
       flight.stage.camera.updateProjectionMatrix()

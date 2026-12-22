@@ -1,4 +1,9 @@
-/** Final image: glow, lens, film response and the three drone sensors. */
+/**
+ * Final image: glow, lens, film response and the three drone sensors.
+ *
+ * The scene may be drawn smaller than the canvas. It is turned into finished colour at its own size, then
+ * enlarged along its edges and sharpened at the size of the canvas (after AMD's FSR 1, MIT licence).
+ */
 import * as T from 'three'
 export type Sensor = 'colour' | 'infrared' | 'night'
 export type Quality = 'low' | 'medium' | 'high'
@@ -19,7 +24,12 @@ export function makePost(renderer: T.WebGLRenderer) {
       toneMapped: false,
     })
   const half = { type: T.HalfFloatType, depthBuffer: false } as const
+  /** Finished colour; the grain added last hides its steps. */
+  const plain = { type: T.UnsignedByteType, depthBuffer: false } as const
   let main: T.WebGLRenderTarget | null = null
+  let toned: T.WebGLRenderTarget | null = null
+  /** Between sharpening and enlarging: only when the canvas is larger than the scene, and never on Low. */
+  let crisp: T.WebGLRenderTarget | null = null
   let glow: T.WebGLRenderTarget[] = []
   let quality: Quality = 'medium'
   const down = pass(
@@ -37,27 +47,24 @@ c+=texture2D(map,vUv+px).rgb+texture2D(map,vUv-px).rgb+texture2D(map,vUv+px*vec2
   )
   up.blending = T.AdditiveBlending
   up.transparent = true
-  const final = pass(
-    `uniform sampler2D map,bloom;uniform float exposure,glow,sensor,seconds,damage,g,noise,drops;uniform vec2 size;varying vec2 vUv;
+  const tone = pass(
+    `uniform sampler2D map,bloom;uniform float exposure,glow,sensor,seconds,damage,g,drops,aspect;varying vec2 vUv;
 float hash(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
 vec3 film(vec3 x){x*=exposure*1.55;mat3 a=mat3(.59719,.076,.0284,.35458,.90834,.13383,.04823,.01566,.83777),b=mat3(1.60475,-.10208,-.00327,-.53108,1.10813,-.07276,-.07367,-.00605,1.07602);
 x=a*x;x=(x*(x+.0245786)-.000090537)/(x*(.983729*x+.4329510)+.238081);return clamp(b*x,0.,1.);}
 vec3 enc(vec3 c){return mix(c*12.92,1.055*pow(max(c,1e-5),vec3(1./2.4))-.055,step(.0031308,c));}
 void main(){vec2 uv=vUv;vec2 c=uv-.5;float r2=dot(c,c);
-if(drops>.01){vec2 q=uv*vec2(size.x/size.y,1.)*14.;q.y+=seconds*.35;vec2 i=floor(q),f=fract(q)-.5;float h=hash(i);vec2 o=(vec2(hash(i+3.),hash(i+7.))-.5)*.6;float d=length(f-o);float m=smoothstep(.16*h+.02,.0,d)*step(.62,h)*drops;uv-=(f-o)*m*.05;}
-vec3 x=vec3(texture2D(map,uv+c*r2*.0035).r,texture2D(map,uv).g,texture2D(map,uv-c*r2*.0035).b);
-x+=texture2D(bloom,uv).rgb*glow;
-float n=hash(uv*size+fract(seconds)*61.)-.5;
+if(drops>.01){vec2 q=uv*vec2(aspect,1.)*14.;q.y+=seconds*.35;vec2 i=floor(q),f=fract(q)-.5;float h=hash(i);vec2 o=(vec2(hash(i+3.),hash(i+7.))-.5)*.6;float d=length(f-o);float m=smoothstep(.16*h+.02,.0,d)*step(.62,h)*drops;uv-=(f-o)*m*.05;}
+vec3 x=texture2D(map,uv).rgb+texture2D(bloom,uv).rgb*glow;
 vec3 o;
 if(sensor<.5){o=film(x);o=mix(vec3(dot(o,vec3(.2126,.7152,.0722))),o,1.07);o=mix(o,o*o*(3.-2.*o),.17);}
 else{float l=dot(x,vec3(.25,.6,.15))*exposure;
- if(sensor<1.5){l=clamp((1.-exp(-l*.62))*1.42-.03,0.,1.);l=mix(l,l*l*(3.-2.*l),.5);o=vec3(l)*vec3(.96,1.,.98);n*=1.8;}
- else{l=1.-exp(-l*7.);o=vec3(.12,.95,.55)*l+vec3(.0,.03,.015);n*=4.5;}
- o*=.965+.035*sin(vUv.y*size.y*1.6);}
+ if(sensor<1.5){l=clamp((1.-exp(-l*.62))*1.42-.03,0.,1.);l=mix(l,l*l*(3.-2.*l),.5);o=vec3(l)*vec3(.96,1.,.98);}
+ else{l=1.-exp(-l*7.);o=vec3(.12,.95,.55)*l+vec3(.0,.03,.015);}}
 o*=1.-r2*.72;
 o=mix(o,o*vec3(.35,.05,.04),clamp(damage*r2*2.7,0.,.8));
 o*=1.-smoothstep(.02,.32,r2)*clamp((g-5.5)*.24,0.,.85);
-o=enc(o)+n*(.012+noise);gl_FragColor=vec4(o,1.);}`,
+gl_FragColor=vec4(enc(o),1.);}`,
     {
       map: { value: null },
       bloom: { value: null },
@@ -67,33 +74,101 @@ o=enc(o)+n*(.012+noise);gl_FragColor=vec4(o,1.);}`,
       seconds: { value: 0 },
       damage: { value: 0 },
       g: { value: 1 },
-      noise: { value: 0 },
       drops: { value: 0 },
-      size: { value: new T.Vector2() },
+      aspect: { value: 1 },
     },
+  )
+  // Grain and scan lines belong to the screen, so they are added last, at the size of the canvas.
+  const finish = `uniform float seconds,grain,lines;
+float hash(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+vec4 finish(vec3 c){c*=1.+lines*(sin(gl_FragCoord.y*1.6)-1.);return vec4(c+(hash(gl_FragCoord.xy+fract(seconds)*61.)-.5)*grain,1.);}`
+  const finishing = () => ({
+    map: { value: null },
+    size: { value: new T.Vector2() },
+    seconds: { value: 0 },
+    grain: { value: 0 },
+    lines: { value: 0 },
+    sharp: { value: 0 },
+  })
+  // Twelve samples, stretched along the local edge and kept inside the range of the four nearest.
+  const enlarge = pass(
+    `uniform sampler2D map;uniform vec2 size;varying vec2 vUv;${finish}
+float luma(vec3 c){return c.g+.5*(c.r+c.b);}
+float bend(vec4 a,vec4 b,vec4 c,vec4 w,inout float len){vec4 v=c-a,s=min(abs(v)/max(max(abs(c-b),abs(b-a)),1e-5),1.);len+=dot(s*s,w);return dot(v,w);}
+#define at(x,y) texture2D(map,(p+vec2(x,y))*px).rgb
+void main(){vec2 px=1./size,p=vUv*size-.5,q=fract(p);p=floor(p)+.5;
+vec3 f=at(0,0),g=at(1,0),j=at(0,1),k=at(1,1),lo=min(min(f,g),min(j,k)),hi=max(max(f,g),max(j,k));
+// Sky, sea and other even places need no more than this.
+if(luma(hi-lo)<.08){gl_FragColor=finish(mix(mix(f,g,q.x),mix(j,k,q.x),q.y));return;}
+vec3 b=at(0,-1),c=at(1,-1),e=at(-1,0),h=at(2,0),i=at(-1,1),l=at(2,1),n=at(0,2),o=at(1,2);
+vec4 mid=vec4(luma(f),luma(g),luma(j),luma(k)),w=vec4((1.-q.x)*(1.-q.y),q.x*(1.-q.y),(1.-q.x)*q.y,q.x*q.y);float len=0.;
+vec2 dir=vec2(bend(vec4(luma(e),mid.x,luma(i),mid.z),mid,vec4(mid.y,luma(h),mid.w,luma(l)),w,len),bend(vec4(luma(b),luma(c),mid.xy),mid,vec4(mid.zw,luma(n),luma(o)),w,len));
+float d=dot(dir,dir);dir=d<3e-5?vec2(1.,0.):dir*inversesqrt(d);
+len*=.5;len*=len;vec2 s=vec2(1.+(1./max(abs(dir.x),abs(dir.y))-1.)*len,1.-.5*len);float lob=.5-.29*len;
+vec2 X=vec2(dir.x,-dir.y)*s,Y=vec2(dir.y,dir.x)*s;
+#define weigh(name,xs,ys) vec4 name;{vec4 x=xs-q.x,y=ys-q.y,u=x*X.x+y*Y.x,v=x*X.y+y*Y.y,r=min(u*u+v*v,1./lob),m=.4*r-1.,z=lob*r-1.;name=(1.5625*m*m-.5625)*z*z;}
+weigh(near,vec4(0,1,0,1),vec4(0,0,1,1))
+weigh(side,vec4(-1,2,-1,2),vec4(0,0,1,1))
+weigh(ends,vec4(0,1,0,1),vec4(-1,-1,2,2))
+vec3 t=f*near.x+g*near.y+j*near.z+k*near.w+e*side.x+h*side.y+i*side.z+l*side.w+b*ends.x+c*ends.y+n*ends.z+o*ends.w;
+gl_FragColor=finish(clamp(t/dot(near+side+ends,vec4(1.)),lo,hi));}`,
+    finishing(),
+  )
+  // Sharpens as far as the neighbours allow, so nothing rings or clips, and adds the lens's colour fringe.
+  const sharpen = pass(
+    `uniform sampler2D map;uniform vec2 size;uniform float sharp;varying vec2 vUv;${finish}
+void main(){vec2 px=1./size;vec3 e=texture2D(map,vUv).rgb,b=texture2D(map,vUv-vec2(0.,px.y)).rgb,d=texture2D(map,vUv-vec2(px.x,0.)).rgb,f=texture2D(map,vUv+vec2(px.x,0.)).rgb,h=texture2D(map,vUv+vec2(0.,px.y)).rgb;
+vec3 lo=min(min(b,d),min(f,h)),hi=max(max(b,d),max(f,h)),ring=b+d+f+h;
+vec3 l=max(-min(lo,e)/(4.*hi+1e-4),(1.-max(hi,e))/(4.*lo-4.-1e-4));
+float w=max(-.1875,min(max(l.r,max(l.g,l.b)),0.))*sharp;
+const vec3 y=vec3(.5,1.,.5);float span=dot(max(hi,e)-min(lo,e),y);w*=1.-.5*clamp(abs(dot(ring*.25-e,y))/max(span,1e-4),0.,1.);
+vec3 o=(e+w*ring)/(1.+4.*w);
+vec2 c=vUv-.5;c*=dot(c,c)*.0035;o.r+=texture2D(map,vUv+c).r-e.r;o.b+=texture2D(map,vUv-c).b-e.b;
+gl_FragColor=finish(o);}`,
+    finishing(),
+  )
+  // Low: one pass of nine samples smooths steps along edges, sharpens the rest and enlarges.
+  const swift = pass(
+    `uniform sampler2D map;uniform vec2 size;uniform float sharp;varying vec2 vUv;${finish}
+const vec3 y=vec3(.299,.587,.114);
+void main(){vec2 px=1./size;vec3 m=texture2D(map,vUv).rgb,A=texture2D(map,vUv-px*.75).rgb,B=texture2D(map,vUv+px*vec2(.75,-.75)).rgb,C=texture2D(map,vUv+px*vec2(-.75,.75)).rgb,D=texture2D(map,vUv+px*.75).rgb;
+float a=dot(A,y),b=dot(B,y),c=dot(C,y),d=dot(D,y),e=dot(m,y),lo=min(e,min(min(a,b),min(c,d))),hi=max(e,max(max(a,b),max(c,d)));
+vec3 o=clamp(m+(m-(A+B+C+D)*.25)*sharp,min(m,min(min(A,B),min(C,D))),max(m,max(max(A,B),max(C,D))));
+vec2 v=vec2(c+d-a-b,a+c-b-d);float edge=length(v)/(2.*(hi-lo)+.02);edge=smoothstep(.5,.9,edge)*smoothstep(.04,.12,hi-lo);
+if(edge>0.){v=clamp(v/(min(abs(v.x),abs(v.y))+max((a+b+c+d)*.03,.008)),-6.,6.)*px;
+ vec3 n=.5*(texture2D(map,vUv-v/6.).rgb+texture2D(map,vUv+v/6.).rgb),w=.5*n+.25*(texture2D(map,vUv-v*.5).rgb+texture2D(map,vUv+v*.5).rgb);
+ float l=dot(w,y);o=mix(o,l<lo||l>hi?n:w,edge);}
+gl_FragColor=finish(o);}`,
+    finishing(),
   )
   function draw(material: T.ShaderMaterial, target: T.WebGLRenderTarget | null) {
     mesh.material = material
     renderer.setRenderTarget(target)
     renderer.render(scene, camera)
   }
-  function resize(width: number, height: number, q: Quality) {
+  function clear() {
+    for (const x of [main, toned, crisp, ...glow]) x?.dispose()
+    main = toned = crisp = null
+    glow = []
+  }
+  /** The scene is drawn at `width` by `height`; the canvas is `outWidth` by `outHeight`. */
+  function resize(width: number, height: number, q: Quality, outWidth = width, outHeight = height) {
     quality = q
-    main?.dispose()
-    for (const x of glow) x.dispose()
+    clear()
     main = new T.WebGLRenderTarget(width, height, {
       type: T.HalfFloatType,
       samples: q === 'high' ? 4 : q === 'medium' ? 2 : 0,
     })
-    glow = []
-    let w = width,
-      h = height
-    for (let i = 0; i < (q === 'low' ? 4 : 5); i++) {
-      w = Math.max(2, w >> 1)
-      h = Math.max(2, h >> 1)
-      glow.push(new T.WebGLRenderTarget(w, h, half))
-    }
-    final.uniforms.size.value.set(width, height)
+    toned = new T.WebGLRenderTarget(width, height, plain)
+    const same = width === outWidth && height === outHeight
+    if (q !== 'low' && !same) crisp = new T.WebGLRenderTarget(width, height, plain)
+    // The glow has the same steps at every resolution, so it always spreads equally far.
+    for (let h = 450; h > 20; h >>= 1)
+      glow.push(new T.WebGLRenderTarget(Math.max(2, Math.round((h * width) / height)), h, half))
+    tone.uniforms.aspect.value = width / height
+    for (const x of [sharpen, enlarge, swift]) x.uniforms.size.value.set(width, height)
+    swift.uniforms.sharp.value = 1.6
+    sharpen.uniforms.sharp.value = same ? 0.5 : 1
   }
   type Look = {
     exposure: number
@@ -106,8 +181,8 @@ o=enc(o)+n*(.012+noise);gl_FragColor=vec4(o,1.);}`,
   }
   let overlay: ((eye: T.Camera) => void) | null = null
   function render(world: T.Scene, eye: T.Camera, look: Look) {
-    if (!main) return
-    const tone = renderer.toneMapping
+    if (!main || !toned) return
+    const mapping = renderer.toneMapping
     renderer.toneMapping = T.NoToneMapping
     renderer.setRenderTarget(main)
     renderer.clear()
@@ -118,7 +193,7 @@ o=enc(o)+n*(.012+noise);gl_FragColor=vec4(o,1.);}`,
     let from = main
     glow.forEach((to, i) => {
       down.uniforms.map.value = from.texture
-      down.uniforms.px.value.set(0.5 / from.width, 0.5 / from.height)
+      down.uniforms.px.value.set(0.25 / to.width, 0.25 / to.height)
       down.uniforms.cut.value = i ? 0 : 1.15 / look.exposure
       draw(down, to)
       from = to
@@ -128,19 +203,33 @@ o=enc(o)+n*(.012+noise);gl_FragColor=vec4(o,1.);}`,
       up.uniforms.px.value.set(1 / glow[i].width, 1 / glow[i].height)
       draw(up, glow[i - 1])
     }
-    const u = final.uniforms
+    const u = tone.uniforms
     u.map.value = main.texture
     u.bloom.value = glow[0].texture
     u.sensor.value = look.sensor === 'colour' ? 0 : look.sensor === 'infrared' ? 1 : 2
-    for (const k of ['exposure', 'seconds', 'damage', 'g', 'noise', 'drops'] as const) u[k].value = look[k]
-    draw(final, null)
+    for (const k of ['exposure', 'seconds', 'damage', 'g', 'drops'] as const) u[k].value = look[k]
+    draw(tone, toned)
+    const last = quality === 'low' ? swift : crisp ? enlarge : sharpen
+    let shown = toned
+    if (crisp) {
+      sharpen.uniforms.map.value = toned.texture
+      sharpen.uniforms.grain.value = sharpen.uniforms.lines.value = 0
+      draw(sharpen, crisp)
+      shown = crisp
+    }
+    const f = last.uniforms
+    f.map.value = shown.texture
+    f.seconds.value = look.seconds
+    f.grain.value =
+      (0.012 + look.noise) * (look.sensor === 'colour' ? 1 : look.sensor === 'infrared' ? 1.8 : 4.5)
+    f.lines.value = look.sensor === 'colour' ? 0 : 0.015
+    draw(last, null)
     renderer.autoClear = auto
-    renderer.toneMapping = tone
+    renderer.toneMapping = mapping
   }
   function dispose() {
-    main?.dispose()
-    for (const x of glow) x.dispose()
-    for (const x of [down, up, final]) x.dispose()
+    clear()
+    for (const x of [down, up, tone, enlarge, sharpen, swift]) x.dispose()
     mesh.geometry.dispose()
   }
   return {
@@ -149,6 +238,10 @@ o=enc(o)+n*(.012+noise);gl_FragColor=vec4(o,1.);}`,
     dispose,
     get quality() {
       return quality
+    },
+    /** Rows of pixels in the scene, which may be fewer than on the canvas. */
+    get height() {
+      return main?.height ?? 0
     },
     /** Draws near things, such as the player's own aircraft, over the finished world. */
     set overlay(f: typeof overlay) {

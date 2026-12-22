@@ -308,10 +308,16 @@ function worksTexture(roads: [number, number][][], footprints: Footprint[]) {
   return t
 }
 
+/** Sky light on the ground: dry soil mirrors the sky as softly as it scatters it, so one lookup serves for both. */
+export const SKYLIGHT = `#if defined(USE_ENVMAP)&&defined(ENVMAP_TYPE_PMREM)
+iblIrradiance+=getIBLIrradiance(geometryNormal);
+if(material.roughness>.8)radiance+=iblIrradiance*RECIPROCAL_PI;else radiance+=getIBLRadiance(geometryViewDir,geometryNormal,material.roughness);
+#endif`
+
 /** Splat of grass, rock, sand, gravel and asphalt, chosen by slope, height and the painted mask. */
 function landMaterial(assets: Assets, mask: T.Texture, works: T.Texture, rain: { value: number }) {
   const m = new T.MeshStandardMaterial({ roughness: 1 })
-  // Clones share the uploaded image; less anisotropy is invisible on soil and nearly halves the cost.
+  // Clones share the uploaded image; full anisotropy nearly doubles the cost of soil.
   const t = Object.fromEntries(
     [
       'aerial_grass_rock_col',
@@ -323,7 +329,7 @@ function landMaterial(assets: Assets, mask: T.Texture, works: T.Texture, rain: {
       'concrete_floor_worn_001_col',
     ].map((n) => {
       const c = assets.material[n].clone()
-      c.anisotropy = 3
+      c.anisotropy = n === 'aerial_grass_rock_col' ? 8 : 4
       return [n, c]
     }),
   )
@@ -352,26 +358,31 @@ function landMaterial(assets: Assets, mask: T.Texture, works: T.Texture, rain: {
         '#include <common>',
         `#include <common>
 varying vec3 vAt,vUp;uniform sampler2D grassC,grassN,rockC,rockN,sandC,tarC,mask,works,slabC;uniform float rain;vec3 bent;float wet,pool;
-vec3 calm(vec3 c,float k){return mix(c,vec3(dot(c,vec3(.3,.55,.15))),k);}`,
+vec3 calm(vec3 c,float k){return mix(c,vec3(dot(c,vec3(.3,.55,.15))),k);}
+// Lookups that only some places need, kept a little sharper than the card would choose.
+vec2 sx,sy;vec3 see(sampler2D m,vec2 p,float d){return textureGrad(m,p/d,sx/d*.8,sy/d*.8).rgb;}
+// Broad tints need no stretch filtering, so one plain lookup does.
+float foot;vec3 tint(sampler2D m,vec2 p,float d){return textureLod(m,p/d,foot-log2(d)).rgb;}`,
       )
       .replace(
         '#include <color_fragment>',
-        `vec3 U=normalize(vUp);vec2 g=vAt.xz;float far=smoothstep(250.,1500.,length(cameraPosition-vAt));
-vec3 big=texture2D(grassC,g/390.).rgb;float patchy=texture2D(rockC,g/530.+.3).g*2.2;
+        `vec3 U=normalize(vUp);vec2 g=vAt.xz;float dist=length(cameraPosition-vAt),far=smoothstep(250.,1500.,dist),fade=smoothstep(1500.,900.,dist);sx=dFdx(g);sy=dFdy(g);foot=9.7+.25*log2(max(dot(sx,sx),1e-8)*max(dot(sy,sy),1e-8));
+vec3 big=tint(grassC,g,390.);float patchy=tint(rockC,g+159.,530.).g*2.2;
 vec3 k=vec3(0.);vec3 bl=pow(abs(U),vec3(4.));bl/=bl.x+bl.y+bl.z;
-vec3 grass=mix(texture2D(grassC,g/23.).rgb,texture2D(grassC,g.yx/97.+.4).rgb,.35+.4*far);
+float steep=smoothstep(.86,.66,U.y+(patchy-.24)*.5),stony=smoothstep(.27,.42,patchy)*.6;
+vec3 grass=vec3(0.);if(steep<.996){grass=textureGrad(grassC,g.yx/97.+.4,sx.yx/121.,sy.yx/121.).rgb;if(far<1.)grass=mix(see(grassC,g,23.),grass,.2+.8*far);}
 float lush=smoothstep(.20,.34,patchy+big.g*.6-.06);grass=calm(grass,.30)*mix(vec3(1.02,.95,.95),vec3(.50,.68,.50),lush)*(.62+big.g*1.5);
-vec3 low=calm(texture2D(rockC,g/41.).rgb,.25);
-float steep=smoothstep(.86,.66,U.y+(patchy-.24)*.5);vec2 gx=vec2(vAt.z,vAt.y)/36.,gz=vec2(vAt.x,vAt.y)/36.,ax=dFdx(gx),ay=dFdy(gx),bx=dFdx(gz),by=dFdy(gz),sx=dFdx(g),sy=dFdy(g);vec3 rx=vec3(0.),rz=vec3(0.),nx=vec3(0.),nz=vec3(0.);
-if(steep>.004){rx=textureGrad(rockC,gx,ax,ay).rgb;rz=textureGrad(rockC,gz,bx,by).rgb;nx=textureGrad(rockN,gx,ax,ay).rgb-.5;nz=textureGrad(rockN,gz,bx,by).rgb-.5;}
+vec3 low=vec3(0.);if(steep+stony>.004)low=calm(see(rockC,g,41.),.25);
+vec2 gx=vec2(vAt.z,vAt.y)/36.,gz=vec2(vAt.x,vAt.y)/36.,ax=dFdx(gx),ay=dFdy(gx),bx=dFdx(gz),by=dFdy(gz);vec3 rx=vec3(0.),rz=vec3(0.),nx=vec3(0.),nz=vec3(0.);
+if(steep>.004){if(bl.x>.04){rx=textureGrad(rockC,gx,ax*.8,ay*.8).rgb;nx=textureGrad(rockN,gx,ax,ay).rgb-.5;}if(bl.z>.04){rz=textureGrad(rockC,gz,bx*.8,by*.8).rgb;nz=textureGrad(rockN,gz,bx,by).rgb-.5;}}
 vec3 rock=calm(rx*bl.x+rz*bl.z+low*bl.y,.68)*vec3(1.12,1.04,.98);
 if(steep>.004)rock*=.62+1.5*textureGrad(rockC,vec2((g.x+g.y)/260.,vAt.y/19.+big.r),vec2((sx.x+sx.y)/260.,ax.y*36./19.),vec2((sy.x+sy.y)/260.,ay.y*36./19.)).r;
-vec3 c=mix(mix(grass,low*vec3(.95,.95,1.),smoothstep(.27,.42,patchy)*.6),rock,steep);
-vec3 grit=calm(texture2D(sandC,g/13.).rgb,.3);
-float beach=smoothstep(4.6,2.4,vAt.y+(patchy-.24)*7.)*(1.-steep*.8);c=mix(c,grit*vec3(1.55,1.5,1.42),beach);
-vec2 q=g/${LAND.toFixed(1)}+.5;vec3 man=(q.x>0.&&q.y>0.&&q.x<1.&&q.y<1.)?texture2D(mask,q).rgb:vec3(0.);
-float worn=texture2D(sandC,g/71.).r;vec2 grain=vec2(0.);pool=0.;
-if(man.r+man.g+man.b>.004){vec2 wq=g/700.+.5;vec3 use=(wq.x>0.&&wq.y>0.&&wq.x<1.&&wq.y<1.)?textureGrad(works,wq,sx/700.,sy/700.).rgb:vec3(0.);
+vec3 c=mix(mix(grass,low*vec3(.95,.95,1.),stony),rock,steep);
+float beach=smoothstep(4.6,2.4,vAt.y+(patchy-.24)*7.)*(1.-steep*.8);
+vec2 q=g/${LAND.toFixed(1)}+.5;vec3 man=(q.x>0.&&q.y>0.&&q.x<1.&&q.y<1.)?textureLod(mask,q,0.).rgb:vec3(0.);bool built=man.r+man.g+man.b>.004;
+vec3 grit=vec3(0.);if(beach>.002||built)grit=calm(see(sandC,g,13.),.3);c=mix(c,grit*vec3(1.55,1.5,1.42),beach);
+float worn=0.;vec2 grain=vec2(0.);pool=0.;
+if(built){worn=tint(sandC,g,71.).r;vec2 wq=g/700.+.5;vec3 use=(wq.x>0.&&wq.y>0.&&wq.x<1.&&wq.y<1.)?textureGrad(works,wq,sx/700.,sy/700.).rgb:vec3(0.);
 float edge=(textureGrad(rockC,g/29.,sx/29.,sy/29.).g+textureGrad(grassC,g/17.,sx/17.,sy/17.).g-.23)*2.4;
 float bare=smoothstep(.22,.55,man.b*1.6+edge*.8+use.r*.5+use.b*.4);
 c=mix(c,calm(grit,.2)*vec3(.92,.86,.80)*(.55+1.5*worn+.6*edge),bare*.92);
@@ -389,7 +400,7 @@ pool=rain*smoothstep(.163,.152,worn+(lane-.1)*.10)*smoothstep(.004,.3,man.r+man.
 c*=1.-rain*.12;
 wet=smoothstep(1.7,.2,vAt.y);c*=1.-.55*wet;c=mix(c,vec3(.03,.035,.02),smoothstep(.9,-.5,vAt.y)*steep);
 diffuseColor.rgb=c;
-vec2 tn=(texture2D(grassN,g/23.).rg-.5)*2.*(1.-steep)*(1.-max(man.r,man.g))*.8;
+vec2 tn=vec2(0.);if(fade>0.&&steep<.996)tn=(see(grassN,g,23.).rg-.5)*2.*(1.-steep)*(1.-max(man.r,man.g))*.8*fade;
 bent=normalize(U+vec3(tn.x+grain.x*.8,0.,-tn.y-grain.y*.8)+steep*2.*(vec3(0.,nx.y,nx.x)*bl.x+vec3(nz.x,nz.y,0.)*bl.z));`,
       )
       .replace(
@@ -397,6 +408,7 @@ bent=normalize(U+vec3(tn.x+grain.x*.8,0.,-tn.y-grain.y*.8)+steep*2.*(vec3(0.,nx.
         'float roughnessFactor=mix(mix(.96,.62,rain),.42,wet);roughnessFactor=mix(roughnessFactor,.07,pool);',
       )
       .replace('#include <normal_fragment_maps>', 'normal=normalize(mat3(viewMatrix)*bent);')
+      .replace('#include <lights_fragment_maps>', SKYLIGHT)
   }
   return m
 }

@@ -1,5 +1,6 @@
 /** Instanced, GPU-animated people. One draw call per person model and detail level. */
 import * as T from 'three'
+import { makeView } from './city/view'
 
 export type ClipName = 'walk' | 'run' | 'idle' | 'talk' | 'phone' | 'crouch' | 'limp' | 'fallBack' | 'fallFront'
 type Clip = { from: number; steps: number; seconds: number; metres: number; heading: number }
@@ -128,7 +129,8 @@ if(streetPower>.01){
 
 export function makeCrowd(pack: Pack, data: ArrayBuffer, atlases: T.Texture[], capacity = 260) {
   const root = new T.Group()
-  const infra = { value: 0 }
+  const infra = { value: 0 },
+    view = makeView()
   const dark = new T.DataTexture(new Uint8Array([90, 0, 0, 255]), 1, 1)
   dark.needsUpdate = true
   const street: Street = { map: { value: dark }, power: { value: 0 }, size: { value: 1 } }
@@ -184,7 +186,7 @@ export function makeCrowd(pack: Pack, data: ArrayBuffer, atlases: T.Texture[], c
       const mesh = new T.Mesh(geometry, material)
       mesh.customDepthMaterial = depth
       mesh.frustumCulled = false
-      mesh.onBeforeRender = (_r, scene) => findStreet(scene)
+      mesh.onBeforeRender = (r, scene, camera) => (findStreet(scene), view.learn(r, camera))
       mesh.castShadow = true
       mesh.receiveShadow = true
       root.add(mesh)
@@ -196,10 +198,12 @@ export function makeCrowd(pack: Pack, data: ArrayBuffer, atlases: T.Texture[], c
   /** Copy the living scene into the instance buffers. `near` is the detailed-model radius. */
   function update(actors: Actor[], eye: T.Vector3, near = 60, limit = 900) {
     for (const s of sets) for (const l of s.levels) l.geometry.instanceCount = 0
+    view.aim(eye)
     for (const a of actors) {
       if (a.hidden) continue
       const d = Math.hypot(a.x - eye.x, a.y - eye.y, a.z - eye.z)
-      if (d > limit) continue
+      // The margin keeps the long evening shadow of someone just outside the picture.
+      if (d > limit || !view.sees(a.x, a.y + 1, a.z, 14)) continue
       const { person, levels } = sets[a.model]
       const level = levels[d < near ? 0 : 1]
       const i = level.geometry.instanceCount

@@ -1,5 +1,5 @@
 // The three jet maps at 2560x1600 from fixed viewpoints: GPU-finished frame times and pictures.
-// VIEWS=korvane-storm,valley picks views; NOSHOT=1 times only; NOTIME=1 pictures only; SPLIT=1 shows what costs what; OUT=folder for pictures
+// VIEWS=korvane-storm,valley picks views; NOSHOT=1 times only; SCALE=.1 draws a tiny picture, which leaves only the cost of the geometry; NOTIME=1 pictures only; SPLIT=1 shows what costs what; HOGS=1 times the picture without each kind of material; OUT=folder for pictures
 await p.setViewportSize({ width: 2560, height: 1600 })
 await p.addStyleTag({ content: '.strike-view~*{visibility:hidden!important}' })
 const views = {
@@ -14,9 +14,9 @@ for (const [map, weathers] of [['korvane', ['storm', 'day']], ['strait', ['night
     if (!list.length) continue
     await p.evaluate(([map, weather]) => { window.bench = null; Object.assign(hud.settings, { mode: 'free', craft: 'jet', map, weather, difficulty: 'easy', quality: 'medium' }); hud.on.settings?.(hud.settings); begin(hud.settings) }, [map, weather])
     await p.waitForFunction('!!window.bench', null, { timeout: 90000 })
-    await p.evaluate(() => { const { renderer, tools } = bench; renderer.setSize(2560, 1600, false); tools.post.resize(2560, 1600, 'medium'); window.real ??= tools.post.render; tools.post.render = window.real; for (let i = 0; i < 6; i++) bench.step(1 / 30) })
+    await p.evaluate((k) => { const { renderer, tools } = bench; renderer.setSize(2560 * k, 1600 * k, false); tools.post.resize(2560 * k, 1600 * k, 'medium'); window.real ??= tools.post.render; tools.post.render = window.real; for (let i = 0; i < 6; i++) bench.step(1 / 30) }, +(process.env.SCALE ?? 1))
     for (const [name, at] of list) {
-      const r = await p.evaluate(([at, time, split]) => {
+      const r = await p.evaluate(([at, time, split, hogs]) => {
         const { flight, tools, renderer } = bench, { stage } = flight, { jet } = flight.debug, post = tools.post
         const gl = renderer.getContext(), px = new Uint8Array(4), wait = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px)
         // The game places its own camera; put ours in just before the picture is drawn, without the player's jet.
@@ -37,9 +37,16 @@ for (const [map, weathers] of [['korvane', ['storm', 'day']], ['strait', ['night
           const all = Object.values(kinds).flat(), was = all.map((o) => o.layers.mask); all.forEach((o) => (o.layers.mask = 0)); out += `, empty ${once(12).toFixed(1)}`
           for (const [k, list] of Object.entries(kinds)) { list.forEach((o) => (o.layers.mask = was[all.indexOf(o)])); out += `, +${k} ${once(12).toFixed(1)}` }
         }
+        if (hogs) {
+          const by = new Map(); stage.scene.traverse((o) => { if (!(o.isMesh || o.isPoints) || !o.visible || !o.layers.mask) return; const m = o.material, k = (o.name || o.parent?.name || o.type) + '/' + (Array.isArray(m) ? 'many' : m.customProgramCacheKey?.().slice(0, 18).replace(/\s+/g, ' ') || m.type); (by.get(k) ?? by.set(k, []).get(k)).push(o) })
+          const base = once(16), rows = [], info = renderer.info.render
+          const suns = []; stage.scene.traverse((o) => o.isDirectionalLight && o.castShadow && suns.push(o)); const full = `${info.calls} calls ${(info.triangles / 1e6).toFixed(2)}M`; suns.forEach((o) => (o.castShadow = false)); out += `, ${full}; no shadows ${once(16).toFixed(1)}, ${info.calls} calls ${(info.triangles / 1e6).toFixed(2)}M`; suns.forEach((o) => (o.castShadow = true))
+          for (const [k, l] of by) { const was = l.map((o) => o.layers.mask), sh = l.map((o) => o.castShadow); l.forEach((o) => ((o.layers.mask = 0))); const ms = base - once(9); rows.push([ms, k, l.length + ' ' + (info.triangles / 1e6).toFixed(2) + 'M left']); l.forEach((o, i) => (o.layers.mask = was[i])) }
+          out += '\n   ' + rows.sort((a, b) => b[0] - a[0]).slice(0, 10).map((r) => `${r[0].toFixed(1)} ${r[1]} x${r[2]}`).join('\n   ')
+        }
         hold(); bench.step(1e-4)
         return out
-      }, [at, !process.env.NOTIME, !!process.env.SPLIT])
+      }, [at, !process.env.NOTIME, !!process.env.SPLIT, !!process.env.HOGS])
       log(`${map}-${weather}-${name}`, r)
       if (!process.env.NOSHOT) await p.screenshot({ path: `${process.env.OUT ?? 'shots'}/${map}-${weather}-${name}.jpg`, type: 'jpeg', quality: 93 })
     }

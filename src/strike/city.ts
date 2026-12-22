@@ -3,12 +3,13 @@ import * as T from 'three'
 import type { City, Context, Target } from './contract'
 import { clamp, random, smooth } from './util'
 import { makeBuildings } from './city/buildings'
-import { EXTENT, KERB, QUAY, depth, makePlan } from './city/plan'
+import { EXTENT, KERB, QUAY, Style, depth, makePlan } from './city/plan'
 import { Kit, craneParts, fuelModel, makeProps } from './city/props'
 import { makeShared } from './city/shared'
 import { makeStreets } from './city/streets'
 
 const CHUNKS = 90,
+  WRECKS = 60,
   FALL = 2.7
 const mound = (x: number, z: number) => {
   const r = Math.max(Math.abs(x), Math.abs(z)) * 0.6 + Math.hypot(x, z) * 0.4
@@ -78,6 +79,14 @@ export function makeCity(ctx: Context): City {
     props = makeProps(ctx, plan, shared),
     shore = shoreTexture()
   root.add(streets.root, buildings.root, props.root)
+  // Nearest layers first, all before the sea (-10): hidden ground, water and streets are then never shaded.
+  for (const o of buildings.root.children) o.renderOrder = -14
+  for (const o of props.root.children)
+    if (o instanceof T.Mesh) o.renderOrder = /tree|palm/.test(o.name) ? -11 : -13
+  for (const o of streets.root.children) {
+    o.renderOrder = -12
+    o.onBeforeRender = (renderer, _scene, camera) => props.learn(renderer, camera)
+  }
 
   const m4 = new T.Matrix4(),
     q = new T.Quaternion(),
@@ -92,25 +101,52 @@ export function makeCity(ctx: Context): City {
     mesh.name = name
     mesh.frustumCulled = false
     mesh.castShadow = mesh.receiveShadow = true
+    mesh.renderOrder = -13
     mesh.instanceColor = new T.InstancedBufferAttribute(new Float32Array(n * 3).fill(1), 3)
     mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
     root.add(mesh)
     return mesh
   }
-  const heaps = fixed(heap(), plan.targets.length, 'rubble'),
-    chunks = fixed(
-      new Kit().box(0, -0.5, 0, 1, 1, 1, [1, 1, 1], 1).geometry(),
-      plan.targets.length * CHUNKS,
-      'debris',
-    )
+  // Every wreck keeps its heap; loose debris moves from the oldest wreck to the newest.
+  const heaps = fixed(heap(), plan.bodies.length, 'rubble'),
+    chunks = fixed(new Kit().box(0, -0.5, 0, 1, 1, 1, [1, 1, 1], 1).geometry(), WRECKS * CHUNKS, 'debris')
   heaps.visible = chunks.visible = false
   heaps.count = chunks.count = 0
 
   const targets: Target[] = [],
     animate: ((dt: number) => void)[] = []
-  const used: number[] = []
-  plan.targets.forEach((t, k) => {
-    const b = plan.bodies[t.body],
+  let wrecks = 0
+  const touch = (a: T.InstancedBufferAttribute, first: number, n: number) => {
+    a.addUpdateRange(first * a.itemSize, n * a.itemSize)
+    a.needsUpdate = true
+  }
+  // Small roof houses belong to the building under them.
+  const under = new Map<number, number>(),
+    above = new Map<number, number[]>()
+  plan.bodies.forEach((o, i) => {
+    if (o.target !== -2) return
+    let best = -1
+    plan.bodies.forEach((b, j) => {
+      if (b.target === -2 || Math.abs(b.y + b.h - o.y) > 0.6) return
+      const d = Math.hypot(b.x - o.x, b.z - o.z)
+      if (
+        d < Math.hypot(b.w, b.d) / 2 &&
+        (best < 0 || d < Math.hypot(plan.bodies[best].x - o.x, plan.bodies[best].z - o.z))
+      )
+        best = j
+    })
+    if (best < 0) return
+    under.set(i, best)
+    above.get(best)?.push(i) ?? above.set(best, [i])
+  })
+  /** Targets by building; ordinary ones are added when something first hits them. */
+  const ofBody = new Map<number, Target>()
+  const structure = (
+    body: number,
+    k: number,
+    t: { id: string; name: string; side: Target['side'] },
+  ): Target => {
+    const b = plan.bodies[body],
       c = Math.cos(b.heading),
       s = Math.sin(b.heading),
       rnd = random(500 + k)
@@ -121,7 +157,9 @@ export function makeCity(ctx: Context): City {
       rz = b.d * 0.62
     let shown = 0,
       falling = -1,
-      slot = -1
+      slot = -1,
+      /** Which wreck in order this is, for its share of the loose debris */
+      turn = -1
     const pieces = Array.from({ length: CHUNKS }, (_, i) => {
       const x = (rnd() * 2 - 1) * 1.12,
         z = (rnd() * 2 - 1) * 1.12,
@@ -160,7 +198,9 @@ export function makeCity(ctx: Context): City {
           size.set(rx, Math.max(0.001, high * rise), rz),
         ),
       )
-      heaps.instanceMatrix.needsUpdate = true
+      touch(heaps.instanceMatrix, slot, 1)
+      if (wrecks - turn > WRECKS) return
+      const first = (turn % WRECKS) * CHUNKS
       pieces.forEach((p, i) => {
         const go = clamp((time - p.late) / (FALL - 0.4)),
           out = 1 - (1 - go) ** 2,
@@ -174,7 +214,7 @@ export function makeCity(ctx: Context): City {
           spin = (1 - out) * 4
         const show = time > p.late * 0.6 ? 1 : 0
         chunks.setMatrixAt(
-          slot * CHUNKS + i,
+          first + i,
           m4.compose(
             pos.set(b.x + lx * c - lz * s, b.y + y, b.z + lx * s + lz * c),
             q.setFromEuler(e.set(p.a + spin, p.b, p.c + spin)),
@@ -182,7 +222,7 @@ export function makeCity(ctx: Context): City {
           ),
         )
       })
-      chunks.instanceMatrix.needsUpdate = true
+      touch(chunks.instanceMatrix, first, CHUNKS)
     }
     const support = (x: number, y: number, z: number) => {
       if (falling >= 0) return false
@@ -206,22 +246,17 @@ export function makeCity(ctx: Context): City {
       falling = -1
       if (slot >= 0) {
         heaps.setMatrixAt(slot, zero)
-        heaps.instanceMatrix.needsUpdate = true
-        for (let i = 0; i < CHUNKS; i++) chunks.setMatrixAt(slot * CHUNKS + i, zero)
-        chunks.instanceMatrix.needsUpdate = true
+        touch(heaps.instanceMatrix, slot, 1)
+        if (wrecks - turn > WRECKS) return
+        const first = (turn % WRECKS) * CHUNKS
+        for (let i = 0; i < CHUNKS; i++) chunks.setMatrixAt(first + i, zero)
+        touch(chunks.instanceMatrix, first, CHUNKS)
       }
     }
     const strength = Math.round(60 + (b.w * b.d * b.h) / 60)
-    targets.push({
-      id: ['workshop', 'safehouse'].includes(t.role) ? t.role : t.name.toLowerCase().replaceAll(' ', '-'),
-      name: t.name,
+    const target: Target = {
+      ...t,
       kind: 'building',
-      side:
-        t.role === 'workshop' || t.role === 'safehouse'
-          ? 'network'
-          : t.role === 'base'
-            ? 'friendly'
-            : 'civilian',
       position: new T.Vector3(b.x, b.y + b.h / 2, b.z),
       half: new T.Vector3(b.w / 2, b.h / 2, b.d / 2),
       heading: b.heading,
@@ -243,27 +278,48 @@ export function makeCity(ctx: Context): City {
         shown = amount
         if (amount >= 1 && falling < 0) {
           falling = 0
-          if (slot < 0) slot = used.push(k) - 1
-          heaps.count = used.length
-          chunks.count = used.length * CHUNKS
+          if (slot < 0) slot = heaps.count++
+          turn = wrecks++
+          chunks.count = Math.min(wrecks, WRECKS) * CHUNKS
           heaps.visible = chunks.visible = true
+          const first = (turn % WRECKS) * CHUNKS
           pieces.forEach((p, i) =>
-            chunks.setColorAt(slot * CHUNKS + i, tone.setRGB(p.colour[0], p.colour[1], p.colour[2])),
+            chunks.setColorAt(first + i, tone.setRGB(p.colour[0], p.colour[1], p.colour[2])),
           )
-          chunks.instanceColor!.needsUpdate = true
+          touch(chunks.instanceColor!, first, CHUNKS)
           layRubble(0)
         }
         push()
-        props.strip(k, support)
+        props.strip(body, support)
+        for (const i of above.get(body) ?? []) {
+          const o = plan.bodies[i]
+          if (!support(o.x, o.y, o.z)) (buildings.hide(o), props.strip(i, () => false))
+        }
       },
-    })
+    }
+    ofBody.set(body, target)
     animate.push((dt) => {
       if (falling < 0 || falling >= FALL) return
       falling = Math.min(FALL, falling + dt)
       layRubble(falling)
       push()
     })
-  })
+    return target
+  }
+  plan.targets.forEach((t, k) =>
+    targets.push(
+      structure(t.body, k, {
+        id: ['workshop', 'safehouse'].includes(t.role) ? t.role : t.name.toLowerCase().replaceAll(' ', '-'),
+        name: t.name,
+        side:
+          t.role === 'workshop' || t.role === 'safehouse'
+            ? 'network'
+            : t.role === 'base'
+              ? 'friendly'
+              : 'civilian',
+      }),
+    ),
+  )
 
   // ---- quay cranes ----
   const frames = fixed(craneParts.frame().geometry(), plan.cranes.length, 'crane'),
@@ -399,9 +455,36 @@ export function makeCity(ctx: Context): City {
     roof(x, z) {
       const i = plan.above(x, z)
       if (i < 0) return -100
-      const b = plan.bodies[i],
-        k = b.target
-      return k >= 0 && targets[k]?.hp <= 0 ? b.y + 1.5 : b.y + b.h
+      const base = under.get(i) ?? i,
+        b = plan.bodies[base],
+        t = ofBody.get(base)
+      return t && t.hp <= 0 ? b.y + 1.5 : plan.bodies[i].y + plan.bodies[i].h
+    },
+    wake(at, reach) {
+      const fresh: Target[] = []
+      plan.bodies.forEach((b, i) => {
+        if (b.target === -2 || ofBody.has(i)) return
+        const dx = at.x - b.x,
+          dz = at.z - b.z,
+          c = Math.cos(b.heading),
+          s = Math.sin(b.heading)
+        const gap = Math.hypot(
+          Math.max(0, Math.abs(dx * c + dz * s) - b.w / 2),
+          Math.max(0, Math.abs(dz * c - dx * s) - b.d / 2),
+          Math.max(0, at.y - b.y - b.h - Math.abs(b.pitch) - 4),
+        )
+        if (gap >= reach) return
+        const name =
+          b.style === Style.shed
+            ? 'Warehouse'
+            : b.style === Style.office || b.style === Style.glass
+              ? 'Office block'
+              : b.floors > 3
+                ? 'Apartment block'
+                : 'House'
+        fresh.push(structure(i, buildings.adopt(b), { id: `block-${i}`, name, side: 'civilian' }))
+      })
+      return fresh
     },
     places: {
       square: v(P.square),

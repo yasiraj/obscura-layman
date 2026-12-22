@@ -4,9 +4,10 @@ import type { Context } from '../contract'
 import { random } from '../util'
 import { STRIDE, type Plan } from './plan'
 import { common, patch, type Shared } from './shared'
+import { makeView } from './view'
 
 type RGB = readonly number[]
-/** Surface roles: 0 fixed colour, 1 takes the instance colour, 2 glass, 3 lamp, 4 swaying cloth in instance colour, 5 bare metal, 6 container ribs, 7 water, 8 mesh */
+/** Surface roles: 0 fixed colour, 1 takes the instance colour, 2 glass, 3 lamp, 4 swaying cloth in instance colour, 5 bare metal, 6 container ribs, 7 water, 8 mesh, 9 rubble, 10 striped cloth */
 const Fx = {
   plain: 0,
   tint: 1,
@@ -18,6 +19,7 @@ const Fx = {
   water: 7,
   mesh: 8,
   rubble: 9,
+  stripes: 10,
 } as const
 
 export class Kit {
@@ -883,8 +885,29 @@ export const craneParts = {
     return k.box(-22, -16.6, 0, 2.6, 0.7, 12.3, [0.62, 0.36, 0.06], Fx.tint)
   },
 }
-/** Cheaper stand-ins beyond NEAR metres */
+/** Cheaper stand-ins beyond this many metres, seen through a 50 degree lens; zooming in moves the limit out */
 const NEAR = 170
+const closeUp: Record<string, number> = {
+  stall: 110,
+  solar: 300,
+  duct: 260,
+  tree: 130,
+  tree2: 130,
+  palm: 130,
+  car: 90,
+  van: 90,
+  scooter: 90,
+  balcony: 90,
+  tank: 110,
+  awning: 110,
+}
+/** Ranges from here on never fade out. */
+const ALWAYS = 4000
+/** The map in squares, for leaving out what is off screen */
+const CELL = 80,
+  HALF = 1200,
+  SIDE = 30,
+  cellAt = (v: number) => Math.min(SIDE - 1, Math.max(0, Math.floor((v + HALF) / CELL)))
 const distant: Record<string, () => T.BufferGeometry> = {
   car: () =>
     new Kit()
@@ -901,9 +924,33 @@ const distant: Record<string, () => T.BufferGeometry> = {
   scooter: () => new Kit().box(0, 0.1, 0.1, 0.25, 0.7, 1.5, W, Fx.tint, 0.8, 0.8).geometry(),
   tank: () => new Kit().cyl(0, 0.8, 0, 0.85, 1.6, W, Fx.tint, 7, 0.8, 0.3).geometry(),
   drum: () => new Kit().cyl(0, 0, 0, 0.62, 1.4, W, Fx.tint, 6, 0.55, 0.15).geometry(),
-  palm: () => palmTree(2, 13),
-  tree: () => broadleaf(3, 6.4, 3.3, 24, 1.4),
-  tree2: () => broadleaf(9, 8.6, 2.9, 24, 1.4),
+  palm: () => palmTree(2, 10),
+  tree: () => broadleaf(3, 6.4, 3.3, 20, 1.5, true),
+  tree2: () => broadleaf(9, 8.6, 2.9, 20, 1.5, true),
+  // Two cloth slopes in the average of stripe and white, over a crowded table
+  stall: () =>
+    new Kit()
+      .quad([-1.75, 2.35, -1.45], [-1.75, 2.62, 1.32], [1.75, 2.62, 1.32], [1.75, 2.35, -1.45], W, Fx.stripes)
+      .quad([1.75, 2.35, -1.45], [1.75, 2.62, 1.32], [-1.75, 2.62, 1.32], [-1.75, 2.35, -1.45], dark)
+      .quad([1.75, 2.35, -1.46], [-1.75, 2.35, -1.46], [-1.75, 2.13, -1.48], [1.75, 2.13, -1.48], W, Fx.stripes)
+      .box(0, 0.1, -0.1, 3.1, 0.75, 0.95, [0.3, 0.2, 0.12])
+      .geometry(),
+  solar: () =>
+    new Kit()
+      .quad(
+        [-2.6, 0.35, -0.85],
+        [-2.6, 1.05, 0.85],
+        [2.6, 1.05, 0.85],
+        [2.6, 0.35, -0.85],
+        [0.018, 0.03, 0.075],
+        Fx.glass,
+      )
+      .geometry(),
+  duct: () =>
+    new Kit()
+      .box(0, 0.3, 0, 0.5, 0.5, 4.4, [0.5, 0.51, 0.52], Fx.metal)
+      .box(0, 0, 2, 1.5, 1.3, 1.5, [0.55, 0.56, 0.56])
+      .geometry(),
   stairs: () => new Kit().box(0, 0, 0, 3, 2.8, 4.2, [0.92, 0.92, 0.92], Fx.tint).geometry(),
   condenser: () => new Kit().box(0, 0.1, 0, 1.05, 0.84, 0.45, [0.6, 0.6, 0.58]).geometry(),
   balcony: () => new Kit().box(0, -0.12, -0.6, 1, 1.08, 1.17, [0.76, 0.76, 0.75], Fx.tint).geometry(),
@@ -939,18 +986,18 @@ const distant: Record<string, () => T.BufferGeometry> = {
 const reach: Record<string, number> = {
   stairs: 5000,
   tank: 1000,
-  drum: 800,
+  drum: 560,
   condenser: 560,
   solar: 5000,
-  antenna: 700,
-  dish: 600,
-  laundry: 700,
+  antenna: 500,
+  dish: 450,
+  laundry: 450,
   duct: 1100,
   shade: 5000,
-  balcony: 620,
+  balcony: 560,
   ac: 330,
   awning: 900,
-  lamp: 700,
+  lamp: 550,
   pole: 600,
   bench: 260,
   planter: 380,
@@ -979,6 +1026,8 @@ const reach: Record<string, number> = {
   tree2: 5000,
   palm: 5000,
 }
+/** Stand-ins too small on screen for their shadow to be missed */
+const flat = new Set(['balcony', 'awning', 'lamp', 'pole', 'rock', 'solar', 'duct', 'tank', 'stall'])
 const noShadow = new Set([
   'scooter',
   'laundry',
@@ -1107,29 +1156,27 @@ const leafyGeometry = (o: Leafy) => {
   g.setAttribute('fx', new T.Float32BufferAttribute(o.f, 1))
   return g
 }
-function broadleaf(seed: number, tall: number, wide: number, cards: number, grow = 1) {
+function broadleaf(seed: number, tall: number, wide: number, cards: number, grow = 1, simple = false) {
   const o: Leafy = { p: [], n: [], u: [], c: [], f: [] },
     rnd = random(seed),
     q = new T.Quaternion(),
     e = new T.Euler()
-  trunk(
-    o,
-    [
-      [0, -0.3, 0],
-      [0.08, 1.3, 0.04],
-      [-0.05, 2.6, 0.1],
-      [0.1, 4, 0],
-    ],
-    (t) => 0.2 - 0.1 * t,
-    6,
-  )
+  const stem = [
+    [0, -0.3, 0],
+    [0.08, 1.3, 0.04],
+    [-0.05, 2.6, 0.1],
+    [0.1, 4, 0],
+  ]
+  trunk(o, simple ? [stem[0], stem[3]] : stem, (t) => 0.2 - 0.1 * t, simple ? 3 : 6)
   for (let i = 0; i < 4; i++) {
-    const a = i * 1.6 + rnd()
+    const a = i * 1.6 + rnd(),
+      twig = 3.5 + rnd()
+    if (simple) continue
     trunk(
       o,
       [
         [0, 2.2 + i * 0.2, 0],
-        [Math.cos(a) * 1.3, 3.5 + rnd(), Math.sin(a) * 1.3],
+        [Math.cos(a) * 1.3, twig, Math.sin(a) * 1.3],
       ],
       (t) => 0.09 - 0.05 * t,
       4,
@@ -1201,7 +1248,7 @@ function palmTree(n = 4, fronds = 17) {
     o,
     n > 2 ? path : [path[0], path[3], path[5]],
     (t) => 0.21 - 0.08 * t + (t === 0 ? 0.08 : 0),
-    n > 2 ? 7 : 4,
+    n > 2 ? 7 : 3,
   )
   for (let i = 0; i < fronds; i++) {
     const a = i * 2.4 + rnd() * 0.3,
@@ -1263,10 +1310,9 @@ vec4 at=modelMatrix*vec4(0.,0.,0.,1.);
 #endif
 `
   const solid = new T.MeshStandardMaterial({ vertexColors: true })
-  const fades: { value: number }[] = []
-  const solidFor = (range: number) => {
-    const u = { value: range }
-    fades.push(u)
+  /** range in metres, or a value the caller keeps up to date with the zoom */
+  const solidFor = (range: number | { value: number }) => {
+    const u = typeof range === 'number' ? { value: range } : range
     const mat = solid.clone()
     mat.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, shared.uniforms, {
@@ -1277,10 +1323,10 @@ vec4 at=modelMatrix*vec4(0.,0.,0.,1.);
       patch(s, 'vertexShader', {
         ...vertex,
         color_vertex:
-          'vColor=vec4(color,1.);\n#ifdef USE_INSTANCING_COLOR\nif(fx==1.||fx==4.||fx==6.)vColor.rgb*=instanceColor;\n#endif',
+          'vColor=vec4(color,1.);\n#ifdef USE_INSTANCING_COLOR\nif(fx==1.||fx==4.||fx==6.||fx==10.)vColor.rgb*=instanceColor;\n#endif',
         begin_vertex:
           place +
-          `float gap=distance(at.xyz,cameraPosition);if(fade<4000.)transformed*=1.-smoothstep(fade*.86,fade,gap);
+          `float gap=distance(at.xyz,cameraPosition);if(fade<1e5)transformed*=1.-smoothstep(fade*.86,fade,gap);
 if(fx==4.)transformed.z+=sin(citySeconds*2.3+position.x*2.+at.x)*.12*(1.+position.x*.1);`,
         project_vertex: `@
 #ifdef USE_INSTANCING
@@ -1298,6 +1344,7 @@ diffuseColor.rgb*=k==2||k==3?1.:mix(.66,1.1,dirt.r)*mix(.8,1.08,big.g);
 if(k==9){vec4 a=nz(vW.xz*.21+vW.y*.13),b=nz(vW.xz*.73-vW.y*.31),c=nz(vW.xz*.055);vec2 q=vec2(vW.x+vW.y,vW.z-vW.y*.6);float lump=h1(floor(q*1.9+a.rg*2.)),bits=h1(floor(q*5.3+b.rg*3.));
  vec3 dust=mix(vec3(.3,.28,.245),vec3(.17,.155,.135),c.r);diffuseColor.rgb=dust*(.45+.55*lump+.45*bits)*mix(.35,1.15,smoothstep(.25,.6,b.g));diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.27,.125,.075)*(.5+bits),step(.86,lump)*.8);tilt=vec3(b.r-.5,0.,b.g-.5)*1.5+vec3(lump-.5,0.,bits-.5)*.8;rough=.95;}
 if(k==1){rough=.42;}
+if(k==10){float s=(1.75-vO.x)*2.,w=max(fwidth(s),1e-3);float white=smoothstep(.5-w*.5,.5+w*.5,abs(fract(s*.5+.25)-.5)*2.);diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.7,.7,.68),mix(white,.5,smoothstep(.6,1.4,w)));}
 if(k==2){rough=.07;}
 if(k==3){glow=vec3(1.,.72,.42)*cityLamps*9.;}
 if(k==5){rough=.3;metal=.7;}
@@ -1369,27 +1416,29 @@ else{vec4 t=texture2D(map,vMapUv);vec2 d=fwidth(vMapUv)*512.;float lod=max(0.,lo
     mesh: T.InstancedMesh
     far: T.InstancedMesh | null
     range: number
+    fade: { value: number }
+    near: number
     all: Float32Array
     tint: Float32Array
     xz: Float32Array
     n: number
     hidden: Uint8Array
-    cells: Int32Array[] | null
-    centres: Float32Array | null
+    /** Instances by map square */
+    cells: Map<number, number[]>
   }
-  const layers = new Map<string, Layer>(),
-    layerList: Layer[] = [],
-    owned: [Layer, number][][] = plan.targets.map(() => [])
+  const layerList: Layer[] = [],
+    /** What stands on each building */
+    owned = new Map<number, [Layer, number][]>()
   const matrix = new T.Matrix4(),
     q = new T.Quaternion(),
     up = new T.Vector3(0, 1, 0),
     pos = new T.Vector3(),
     scale = new T.Vector3()
-  const targetOf = new Map(plan.targets.map((t, i) => [t.body, i]))
   for (const [type, data] of Object.entries(plan.props)) {
     const n = data.length / STRIDE,
       green = type === 'tree' || type === 'tree2' || type === 'palm',
-      range = reach[type]
+      range = reach[type],
+      fade = { value: range }
     if (!range) throw new Error('No range for prop ' + type)
     const geometry =
       type === 'tree'
@@ -1399,7 +1448,7 @@ else{vec4 t=texture2D(map,vMapUv);vec2 d=fwidth(vMapUv)*512.;float lod=max(0.,lo
           : type === 'palm'
             ? palmTree()
             : models[type]().geometry()
-    const mesh = new T.InstancedMesh(geometry, green ? leaf : solidFor(range), n)
+    const mesh = new T.InstancedMesh(geometry, green ? leaf : solidFor(fade), n)
     if (green) mesh.customDepthMaterial = leafDepth
     mesh.name = type
     mesh.frustumCulled = false
@@ -1415,14 +1464,26 @@ else{vec4 t=texture2D(map,vMapUv);vec2 d=fwidth(vMapUv)*512.;float lod=max(0.,lo
       far.customDepthMaterial = mesh.customDepthMaterial
       far.name = type + ' far'
       far.frustumCulled = false
-      far.castShadow = mesh.castShadow && !['balcony', 'awning', 'lamp', 'pole', 'rock'].includes(type)
+      far.castShadow = mesh.castShadow && !flat.has(type)
       far.receiveShadow = true
       far.instanceMatrix.setUsage(T.DynamicDrawUsage)
       far.instanceColor = new T.InstancedBufferAttribute(new Float32Array(n * 3), 3)
       root.add(far)
     }
-    const layer: Layer = { mesh, far, range, all, tint, xz, n, hidden, cells: null, centres: null },
-      buckets = new Map<number, number[]>()
+    const cells = new Map<number, number[]>(),
+      layer: Layer = {
+        mesh,
+        far,
+        range,
+        fade,
+        near: closeUp[type] ?? NEAR,
+        all,
+        tint,
+        xz,
+        n,
+        hidden,
+        cells,
+      }
     for (let i = 0; i < n; i++) {
       const o = i * STRIDE
       matrix
@@ -1434,50 +1495,59 @@ else{vec4 t=texture2D(map,vMapUv);vec2 d=fwidth(vMapUv)*512.;float lod=max(0.,lo
         .toArray(all, i * 16)
       tint.set([data[o + 7], data[o + 8], data[o + 9]], i * 3)
       xz.set([data[o], data[o + 2]], i * 2)
-      const t = data[o + 10] >= 0 ? targetOf.get(data[o + 10]) : undefined
-      if (t !== undefined) owned[t].push([layer, i])
-      if (range < 4000) {
-        const k = Math.floor((data[o] + 1200) / 80) * 100 + Math.floor((data[o + 2] + 1200) / 80)
-        buckets.get(k)?.push(i) ?? buckets.set(k, [i])
-      }
+      const on = data[o + 10]
+      if (on >= 0) owned.get(on)?.push([layer, i]) ?? owned.set(on, [[layer, i]])
+      const k = cellAt(data[o]) * SIDE + cellAt(data[o + 2])
+      cells.get(k)?.push(i) ?? cells.set(k, [i])
     }
     mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
     mesh.instanceColor = new T.InstancedBufferAttribute(new Float32Array(n * 3), 3)
-    if (range < 4000) {
-      layer.cells = [...buckets.values()].map((b) => Int32Array.from(b))
-      layer.centres = Float32Array.from(
-        [...buckets.keys()].flatMap((k) => [Math.floor(k / 100) * 80 - 1160, (k % 100) * 80 - 1160]),
-      )
-    }
-    layers.set(type, layer)
     layerList.push(layer)
     root.add(mesh)
   }
-  const fill = (l: Layer, eye: T.Vector3) => {
+  // ---- which map squares are in the picture, with a margin so that small camera moves need no refill
+  const view = makeView(),
+    shown = new Uint8Array(SIDE * SIDE),
+    filledAt = new T.Vector3(1e9, 0, 0)
+  let gain = 1
+  const looks = (k: number, spare: number) =>
+    view.sees(Math.floor(k / SIDE) * CELL + CELL / 2 - HALF, 12, (k % SIDE) * CELL + CELL / 2 - HALF, spare)
+  /** True when the instance buffers no longer suit the camera. */
+  const stale = (eye: T.Vector3) => {
+    view.aim(eye)
+    const g = view.gain
+    // Shadows reach into the picture from outside it, further when the sun is low.
+    const reach = CELL * 0.72 + 12 + Math.min(60, 12 / Math.max(0.1, ctx.sky.state.direction.y))
+    let old = eye.distanceToSquared(filledAt) > 900 || Math.abs(g / gain - 1) > 0.06
+    if (!old) for (const k of used) if (!shown[k] && looks(k, reach)) old = true
+    if (!old) return false
+    filledAt.copy(eye)
+    gain = g
+    for (const k of used) shown[k] = looks(k, reach + 45) ? 1 : 0
+    return true
+  }
+  const fill = (l: Layer) => {
     const counts = [0, 0],
-      meshes = l.far ? [l.mesh, l.far] : [l.mesh]
+      meshes = l.far ? [l.mesh, l.far] : [l.mesh],
+      eye = filledAt,
+      near = (l.near * gain) ** 2,
+      reach = l.range < ALWAYS ? l.range * gain * 1.06 + CELL * 0.72 + 30 : 1e9
     const copy = (i: number) => {
       if (l.hidden[i]) return
       const dx = l.xz[i * 2] - eye.x,
         dz = l.xz[i * 2 + 1] - eye.z,
-        w = l.far && dx * dx + dz * dz + eye.y * eye.y > NEAR * NEAR ? 1 : 0,
+        w = l.far && dx * dx + dz * dz + eye.y * eye.y > near ? 1 : 0,
         n = counts[w]++
       const m = meshes[w].instanceMatrix.array as Float32Array,
         c = meshes[w].instanceColor!.array as Float32Array
       for (let k = 0, a = n * 16, b = i * 16; k < 16; k++) m[a + k] = l.all[b + k]
       for (let k = 0, a = n * 3, b = i * 3; k < 3; k++) c[a + k] = l.tint[b + k]
     }
-    if (!l.cells) for (let i = 0; i < l.n; i++) copy(i)
-    else {
-      const r = l.range + 60
-      for (let k = 0; k < l.cells.length; k++) {
-        const dx = l.centres![k * 2] - eye.x,
-          dz = l.centres![k * 2 + 1] - eye.z
-        if (dx * dx + dz * dz + eye.y * eye.y < r * r) {
-          const ids = l.cells[k]
-          for (let j = 0; j < ids.length; j++) copy(ids[j])
-        }
-      }
+    for (const [k, ids] of l.cells) {
+      if (!shown[k]) continue
+      const dx = Math.floor(k / SIDE) * CELL + CELL / 2 - HALF - eye.x,
+        dz = (k % SIDE) * CELL + CELL / 2 - HALF - eye.z
+      if (dx * dx + dz * dz + eye.y * eye.y < reach * reach) for (const i of ids) copy(i)
     }
     meshes.forEach((mesh, w) => {
       mesh.count = counts[w]
@@ -1505,9 +1575,14 @@ else{vec4 t=texture2D(map,vMapUv);vec2 d=fwidth(vMapUv)*512.;float lod=max(0.,lo
         )
   }
   wire.setAttribute('position', new T.Float32BufferAttribute(wp, 3))
+  const lens = { value: 1 }
   const wireMaterial = new T.LineBasicMaterial({ color: '#0c0c0d', transparent: true, depthWrite: false })
   wireMaterial.onBeforeCompile = (s) => {
-    patch(s, 'vertexShader', { common: '@\nvarying float vGap;', project_vertex: '@\nvGap=-mvPosition.z;' })
+    s.uniforms.lens = lens
+    patch(s, 'vertexShader', {
+      common: '@\nuniform float lens;varying float vGap;',
+      project_vertex: '@\nvGap=-mvPosition.z/lens;',
+    })
     patch(s, 'fragmentShader', {
       common: '@\nvarying float vGap;',
       map_fragment: 'diffuseColor.a*=min(.85,26./max(vGap,1.))*smoothstep(330.,200.,vGap);',
@@ -1516,27 +1591,26 @@ else{vec4 t=texture2D(map,vMapUv);vec2 d=fwidth(vMapUv)*512.;float lod=max(0.,lo
   const lines = new T.LineSegments(wire, wireMaterial)
   root.add(lines)
 
-  const eyeAt = new T.Vector3(1e9, 0, 0),
+  const used = [...new Set(layerList.flatMap((l) => [...l.cells.keys()]))],
     dirty = new Set<Layer>()
   return {
     root,
     solidFor,
-    /** Hide or restore everything mounted on a destructible building. test() says whether a piece still has support. */
-    strip(target: number, test: (x: number, y: number, z: number) => boolean) {
-      for (const [l, i] of owned[target]) {
+    /** Learns the lens from the frame being drawn */
+    learn: view.learn,
+    /** Hide or restore everything mounted on a building. test() says whether a piece still has support. */
+    strip(body: number, test: (x: number, y: number, z: number) => boolean) {
+      for (const [l, i] of owned.get(body) ?? []) {
         const h = test(l.all[i * 16 + 12], l.all[i * 16 + 13], l.all[i * 16 + 14]) ? 0 : 1
         if (l.hidden[i] !== h) ((l.hidden[i] = h), dirty.add(l))
       }
     },
     update(eye: T.Vector3) {
-      const moved = eye.distanceToSquared(eyeAt) > 900,
-        first = eyeAt.x > 1e8
-      if (moved) {
-        eyeAt.copy(eye)
-        for (const l of layerList) if (l.cells || l.far || first) fill(l, eye)
-        lines.visible = eye.y < 340
-      } else for (const l of dirty) fill(l, eyeAt)
-      if (moved) for (const l of dirty) if (!l.cells && !l.far) fill(l, eyeAt)
+      const all = stale(eye)
+      for (const l of all ? layerList : dirty) fill(l)
+      for (const l of layerList) l.fade.value = l.range < ALWAYS ? l.range * view.gain : 1e5
+      lens.value = view.gain
+      lines.visible = eye.y < 340 * view.gain
       dirty.clear()
     },
     dispose() {

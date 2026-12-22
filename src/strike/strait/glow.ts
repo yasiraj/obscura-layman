@@ -125,12 +125,14 @@ export function makeGlow(
   spectrum: T.Texture,
   coast: { map: T.Texture; extent: number },
 ) {
+  const calm = spectrum.clone()
+  calm.anisotropy = 2
   const u = {
     lamps: sky.state.lamps,
     seconds: { value: 0 },
     down: { value: new Array(12).fill(0) },
     haze: { value: 0.0001 },
-    waves: { value: spectrum },
+    waves: { value: calm },
     turn: { value: 0 },
     screen: { value: 900 },
     shore: { value: coast.map },
@@ -138,7 +140,7 @@ export function makeGlow(
     extent: { value: coast.extent },
   }
   const root = new T.Group()
-  const trash: { dispose(): void }[] = []
+  const trash: { dispose(): void }[] = [calm]
   const look = (vertexShader: string, fragmentShader: string, extra: T.ShaderMaterialParameters = {}) => {
     const m = new T.ShaderMaterial({
       uniforms: u,
@@ -223,8 +225,10 @@ float a=mid*.22,b=min(D-2.,mid*2.6+at.y*1.6+8.),l=mix(a,b,position.y),far=max(D-
 vec2 p=at.xz+k*l+vec2(-k.y,k.x)*position.x*w;vQ=vec2(position.x,position.y);vW=p;vD=far;
 gl_Position=projectionMatrix*viewMatrix*vec4(p.x,1.1,p.y,1.);
 vC=tint*lamps*lamps*(1.-down[int(at.w+.5)])*exp(-D*haze*1.3)*smoothstep(1400.,60.,H);}`,
-          `varying vec3 vC;varying vec2 vQ,vW;varying float vD;void main(){vec3 a=texture2D(waves,(vW+vec2(1.2,.9)*seconds)/31.).rgb-.5,b=texture2D(waves,(vW+vec2(-.7,.5)*seconds)/9.7).rgb-.5,c=texture2D(waves,(vW+vec2(-2.4,-1.8)*seconds)/92.).rgb-.5;
-float n=a.r*.9+b.g*.8*smoothstep(700.,60.,vD)+c.b*.8,x=vQ.x+(a.g+c.r)*.9;float g=exp(-x*x*5.)*smoothstep(0.,.16,vQ.y)*pow(clamp(1.-vQ.y,0.,1.),1.5)*(1.-smoothstep(.75,1.,abs(vQ.x)));
+          `varying vec3 vC;varying vec2 vQ,vW;varying float vD;void main(){// The faint ends of each column overlap by the dozen and add nothing you can see.
+float most=smoothstep(0.,.16,vQ.y)*pow(clamp(1.-vQ.y,0.,1.),1.5)*(1.-smoothstep(.75,1.,abs(vQ.x)));if(max(vC.r,max(vC.g,vC.b))*most<.012)discard;
+vec3 a=texture2D(waves,(vW+vec2(1.2,.9)*seconds)/31.).rgb-.5,b=vD<700.?textureLod(waves,(vW+vec2(-.7,.5)*seconds)/9.7,clamp(log2(vD*.03),0.,6.)).rgb-.5:vec3(0.),c=texture2D(waves,(vW+vec2(-2.4,-1.8)*seconds)/92.).rgb-.5;
+float n=a.r*.9+b.g*.8*smoothstep(700.,60.,vD)+c.b*.8,x=vQ.x+(a.g+c.r)*.9;float g=exp(-x*x*5.)*most;
 g*=mix(.5,smoothstep(-.12,.34,n)*1.9,smoothstep(3500.,900.,vD));gl_FragColor=vec4(max(vC*g*.22,0.),1.);${end}}`,
           { polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 },
         ),

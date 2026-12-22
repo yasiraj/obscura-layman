@@ -71,7 +71,8 @@ vec3 dt=texture2D(bumpMap,vBumpMapUv).rgb;
 diffuseColor.rgb*=mix(vec3(1.),uTint,dt.b*vSurf.w);
 float rough=vSurf.x*dt.g,metal=vSurf.y;
 vec3 np=vObj*uDirt.z;
-float grime=vn(np)*.5+vn(np*3.1)*.3+vn(np*vec3(11.,7.,11.))*.2;
+// Dirt finer than a pixel is left out.
+float px=length(fwidth(np)),grime=vn(np)*.5+(px<.5?vn(np*3.1)*.3:.15)+(px<.12?vn(np*vec3(11.,7.,11.))*.2:.1);
 diffuseColor.rgb*=1.+(grime-.5)*uDirt.x;
 rough=clamp(rough+(grime-.5)*uDirt.x*.45*smoothstep(.02,.3,rough),.03,1.);
 if(uDirt.y>0.){float dust=smoothstep(uDirt.y,0.,vObj.y)*(.35+.65*grime);dust*=dust;

@@ -120,6 +120,7 @@ function cloudNoise() {
   t.magFilter = T.LinearFilter
   t.minFilter = T.LinearMipmapLinearFilter
   t.generateMipmaps = true
+  t.anisotropy = 4
   t.needsUpdate = true
   return t
 }
@@ -137,7 +138,6 @@ export function makeWeather(renderer: T.WebGLRenderer, scene: T.Scene, assets: A
     new T.ShaderMaterial({
       side: T.BackSide,
       depthWrite: false,
-      depthTest: false,
       uniforms: {
         map: { value: null },
         turn: { value: 0 },
@@ -152,19 +152,24 @@ export function makeWeather(renderer: T.WebGLRenderer, scene: T.Scene, assets: A
       },
       vertexShader: `varying vec3 d;void main(){d=position;vec4 p=projectionMatrix*vec4(mat3(viewMatrix)*position,1.);gl_Position=p.xyww;}`,
       fragmentShader: `uniform sampler2D map;uniform sampler2D noise;uniform float turn,power,flash,blend,storm,seconds;uniform vec3 fog,sun;varying vec3 d;
-float bank(vec2 p){return texture2D(noise,p).r*.62+texture2D(noise,p*2.7+.3).r*.27+texture2D(noise,p*7.1).r*.11;}
+float tap(vec2 p){return texture2D(noise,p).r;}
 void main(){vec3 n=normalize(d);float a=atan(n.z,n.x)+turn;vec2 u=vec2(a/6.2831853+.5,clamp(asin(clamp(n.y,0.,1.))/1.5707963,.002,.998));
-vec3 c=textureLod(map,u,0.).rgb;c=c*c*.35+c*.65;c*=power*1.35;
-if(storm>0.){float up=max(n.y,0.);
+vec3 c;
+if(storm>0.){c=textureLod(map,u,0.).rgb;c=c*c*.35+c*.65;c*=power*1.35;float up=max(n.y,0.);
  // Upper deck, then low torn cloud on a flat layer: its perspective gives the sky depth.
- c*=mix(.80,1.24,smoothstep(.30,.68,bank(n.xz/(up+.30)*.15+seconds*.0006)));
- vec2 q=n.xz/(up+.085)*.115+vec2(seconds*.0016,seconds*.0007);float k=bank(q),m=smoothstep(.46,.66,k);
- float lit=clamp(.5+(k-bank(q+normalize(sun.xz)*.03))*3.2,0.,1.);
+ vec2 h=n.xz/(up+.30)*.15+seconds*.0006;c*=mix(.80,1.24,smoothstep(.30,.68,tap(h)*.68+tap(h*2.7+.3)*.32));
+ vec2 q=n.xz/(up+.085)*.115+vec2(seconds*.0016,seconds*.0007),s=normalize(sun.xz)*.03;float k=tap(q)*.62+tap(q*2.7+.3)*.27,torn=tap(q*7.1)*.11+(tap(q*23.)-.5)*.055,m=smoothstep(.46,.66,k+torn);
+ float lit=clamp(.5+(k+torn-.055-tap(q+s)*.62-tap((q+s)*2.7+.3)*.27)*3.2,0.,1.);
  c=mix(c,mix(fog*.34,c*1.25+fog*.16,lit),m*.9*smoothstep(.0,.07,up)*(1.-smoothstep(.55,1.,up)*.6));
  // Rain shafts hang from the base; the strip under them stays pale and meets the sea.
- float shaft=texture2D(noise,vec2(a*.42,up*.16+.2)).r;c=mix(c,fog*mix(.50,1.12,smoothstep(.34,.62,shaft)),exp(-up*11.)*.62);
+ float shaft=tap(vec2(a*.42,up*.16+.2));c=mix(c,fog*mix(.50,1.12,smoothstep(.34,.62,shaft)),exp(-up*11.)*.62);
  c=mix(fog,c,smoothstep(.0,.055,n.y));
-}else c=mix(fog,c,smoothstep(-.005,blend,n.y));c+=flash*vec3(.55,.62,.75)*(.4+.6*c);
+}else{
+ // One point of the picture covers three on a sharp screen: fray the cloud edges by noise finer than the picture, then sharpen.
+ vec2 t=vec2(1./4096.,1./1024.),f=u*vec2(48.,12.);u+=(vec2(tap(f),tap(f.yx*vec2(1.,1.)+.37))-.5)*t*3.6;u.y=min(u.y,.998);
+ c=textureLod(map,u,0.).rgb;vec3 c1=textureLod(map,u+t*vec2(1.1,.5),0.).rgb,c2=textureLod(map,u+t*vec2(-.5,1.1),0.).rgb,c3=textureLod(map,u-t*vec2(1.1,.5),0.).rgb,c4=textureLod(map,u-t*vec2(-.5,1.1),0.).rgb;
+ // Held within the colours around it, or every cloud would get a dark outline.
+ c=clamp(c+(c-(c1+c2+c3+c4)*.25)*1.6,min(min(c1,c2),min(min(c3,c4),c)),max(max(c1,c2),max(max(c3,c4),c))*1.05);c=c*c*.35+c*.65;c*=power*1.35;c=mix(fog,c,smoothstep(-.005,blend,n.y));}c+=flash*vec3(.55,.62,.75)*(.4+.6*c);
 float grain=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453)-.5;c*=1.+grain*.012;
 gl_FragColor=vec4(c,1.);
 #include <tonemapping_fragment>
@@ -173,7 +178,8 @@ gl_FragColor=vec4(c,1.);
     }),
   )
   dome.frustumCulled = false
-  dome.renderOrder = -100
+  // Last of the solid things and at the far end of the depth range, so only open sky is painted.
+  dome.renderOrder = 1000
   scene.add(dome)
   let env: T.WebGLRenderTarget | null = null
   const state = { name: 'day' as Weather, preset: presets.day, sun, direction, flash: 0, lamps: { value: 0 } }

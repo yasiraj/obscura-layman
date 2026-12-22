@@ -2,7 +2,7 @@
 import * as T from 'three'
 import type { Assets } from '../assets'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
-import { noise } from '../site/terrain'
+import { SKYLIGHT, noise } from '../site/terrain'
 import { random, smooth } from '../util'
 import type { lamplight } from './glow'
 import { DEPOT, pads } from './plan'
@@ -22,7 +22,7 @@ export function makeLand(
   const maps = Object.fromEntries(
     ['aerial_grass_rock_col', 'aerial_rocks_02_col', 'aerial_rocks_02_nor', 'coast_sand_01_col'].map((n) => {
       const c = assets.material[n].clone()
-      c.anisotropy = 3
+      c.anisotropy = n === 'aerial_grass_rock_col' ? 8 : 4
       trash.push(c)
       return [n, c]
     }),
@@ -52,35 +52,46 @@ export function makeLand(
         `#include <common>
 varying vec3 vAt,vUp;varying float vWorn;uniform sampler2D grassC,rockC,rockN,sandC;uniform float rain,lamps;uniform vec4 moon;vec3 bent;float wet;
 ${light.glsl}
-vec3 calm(vec3 c,float k){return mix(c,vec3(dot(c,vec3(.3,.55,.15))),k);}`,
+vec3 calm(vec3 c,float k){return mix(c,vec3(dot(c,vec3(.3,.55,.15))),k);}
+// Lookups that only some places need, kept a little sharper than the card would choose.
+vec2 sx,sy;vec3 see(sampler2D m,vec2 p,float d){return textureGrad(m,p/d,sx/d*.8,sy/d*.8).rgb;}
+// Broad tints need no stretch filtering, so one plain lookup does.
+float foot;vec3 tint(sampler2D m,vec2 p,float d){return textureLod(m,p/d,foot-log2(d)).rgb;}`,
       )
       .replace(
         '#include <color_fragment>',
         `vec3 U=normalize(vUp);vec2 g=vAt.xz;float dist=length(cameraPosition-vAt),far=smoothstep(300.,2200.,dist);
-vec3 big=texture2D(grassC,g/390.).rgb;float patchy=texture2D(rockC,g/530.+.3).g*2.2;
+sx=dFdx(g);sy=dFdy(g);foot=9.7+.25*log2(max(dot(sx,sx),1e-8)*max(dot(sy,sy),1e-8));vec3 big=tint(grassC,g,390.);float patchy=tint(rockC,g+159.,530.).g*2.2;
 vec3 bl=pow(abs(U),vec3(4.));bl/=bl.x+bl.y+bl.z;
 // Beds of rock dip gently, so strata do not run dead level.
 float bed=vAt.y+g.x*.09-g.y*.06;vec2 gx=vec2(g.y,vAt.y),gz=vec2(g.x,vAt.y);
-vec3 near=calm(texture2D(rockC,gx/31.).rgb*bl.x+texture2D(rockC,gz/31.).rgb*bl.z+texture2D(rockC,g/37.).rgb*bl.y,.6),wide=calm(texture2D(rockC,gx/143.+.2).rgb*bl.x+texture2D(rockC,gz/143.+.2).rgb*bl.z+texture2D(rockC,g/151.).rgb*bl.y,.6);
+// Each face of the rock is printed only where it shows: most ground faces one way.
+vec3 share=max(bl-.05,0.);share/=share.x+share.y+share.z;vec2 ax=dFdx(gx),ay=dFdy(gx),bx=dFdx(gz),by=dFdy(gz);
+vec3 near=vec3(0.),wide=vec3(0.),nx=vec3(0.),ny=vec3(0.),nz=vec3(0.),mx=vec3(0.),mz=vec3(0.);
+if(share.x>0.){near+=textureGrad(rockC,gx/31.,ax/39.,ay/39.).rgb*share.x;wide+=textureGrad(rockC,gx/143.+.2,ax/179.,ay/179.).rgb*share.x;if(dist<2600.)nx=textureGrad(rockN,gx/31.,ax/31.,ay/31.).rgb-.5;mx=textureGrad(rockN,gx/143.+.2,ax/143.,ay/143.).rgb-.5;}
+if(share.z>0.){near+=textureGrad(rockC,gz/31.,bx/39.,by/39.).rgb*share.z;wide+=textureGrad(rockC,gz/143.+.2,bx/179.,by/179.).rgb*share.z;if(dist<2600.)nz=textureGrad(rockN,gz/31.,bx/31.,by/31.).rgb-.5;mz=textureGrad(rockN,gz/143.+.2,bx/143.,by/143.).rgb-.5;}
+if(share.y>0.){near+=see(rockC,g,37.)*share.y;wide+=see(rockC,g,151.)*share.y;if(dist<2600.)ny=see(rockN,g,37.)-.5;}
+near=calm(near,.6);wide=calm(wide,.6);
 float strata=texture2D(rockC,vec2((g.x+g.y)/340.,bed/23.)).r,fineBed=texture2D(rockC,vec2((g.x-g.y)/90.,bed/6.1)).r,drip=texture2D(rockC,vec2((g.x+g.y)/17.,vAt.y/160.)).g;
 vec3 rock=mix(near,wide,.35+.45*far)*vec3(.98,.95,.93)*(.34+1.9*strata)*(.6+1.35*mix(fineBed,.29,far*.6))*1.22;
 rock*=mix(1.,smoothstep(.10,.30,drip),.38*(1.-bl.y));
 rock=mix(rock,vec3(.44,.43,.40)*(.6+1.2*fineBed),smoothstep(.40,.50,strata+drip*.35-.02)*smoothstep(9.,22.,vAt.y)*.18*(1.-bl.y));
 float steep=smoothstep(.88,.68,U.y+(patchy-.24)*.5+(near.g-.28)*.45);
-vec3 grass=calm(mix(texture2D(grassC,g/23.).rgb,texture2D(grassC,g.yx/97.+.4).rgb,.35+.4*far),.35)*mix(vec3(.98,.88,.74),vec3(.50,.62,.42),smoothstep(.20,.34,patchy+big.g*.6-.06))*(.55+1.4*big.g);
+vec3 grass=vec3(0.);if(steep<.996){grass=textureGrad(grassC,g.yx/97.+.4,sx.yx/121.,sy.yx/121.).rgb;if(far<1.)grass=mix(see(grassC,g,23.),grass,.2+.8*far);}
+grass=calm(grass,.35)*mix(vec3(.98,.88,.74),vec3(.50,.62,.42),smoothstep(.20,.34,patchy+big.g*.6-.06))*(.55+1.4*big.g);
 vec3 c=mix(mix(grass,rock*.9,smoothstep(.30,.42,patchy+(near.g-.28)*.6)*.85),rock,steep);
-vec3 grit=calm(texture2D(sandC,g/13.).rgb,.4);float worn=texture2D(sandC,g/71.).r;
-c=mix(c,grit*vec3(1.05,.98,.88)*(.5+1.2*worn),smoothstep(.3,.62,vWorn+(near.g-.28)*1.3));
+float bare=smoothstep(.3,.62,vWorn+(near.g-.28)*1.3);vec3 grit=vec3(0.);if(bare>.002||vAt.y<9.)grit=calm(see(sandC,g,13.),.4);
+if(bare>.002)c=mix(c,grit*vec3(1.05,.98,.88)*(.5+1.2*see(sandC,g,71.).r),bare);
 float swash=(patchy-.24)*5.+(near.g-.28)*4.;c=mix(c,grit*1.25,smoothstep(3.4,1.6,vAt.y+swash*.5)*(1.-steep));
 // Black weed line, then a band of damp rock above it
 wet=smoothstep(8.5,2.,vAt.y+swash);c*=1.-.45*wet;c=mix(c,vec3(.022,.026,.018)*(.5+2.*near.g),smoothstep(3.6,1.4,vAt.y+swash*.4)*max(steep,.55));
 c*=1.-rain*.25;wet=max(wet,rain*.75);diffuseColor.rgb=c;
-vec3 nx=texture2D(rockN,gx/31.).rgb-.5,nz=texture2D(rockN,gz/31.).rgb-.5,ny=texture2D(rockN,g/37.).rgb-.5,mx=texture2D(rockN,gx/143.+.2).rgb-.5,mz=texture2D(rockN,gz/143.+.2).rgb-.5;
 nx=nx*(1.-.6*far)+mx*1.3;nz=nz*(1.-.6*far)+mz*1.3;
 bent=normalize(U+(.35+.65*steep)*2.6*(vec3(0.,nx.y,nx.x)*bl.x+vec3(nz.x,nz.y,0.)*bl.z)+vec3(ny.x,0.,-ny.y)*1.1*bl.y);`,
       )
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=mix(.95,.4,wet);')
       .replace('#include <normal_fragment_maps>', 'normal=normalize(mat3(viewMatrix)*bent);')
+      .replace('#include <lights_fragment_maps>', SKYLIGHT)
       .replace(
         '#include <emissivemap_fragment>',
         `if(lamps>0.)totalEmissiveRadiance+=diffuseColor.rgb*(lamplight(vAt,bent)+vec3(1.,.57,.27)*5.*max(0.,-vWorn))*lamps;

@@ -96,6 +96,7 @@ export function makeMission(
     /** The ship that was searched for has been recognised */
     revealed: !story.search,
   }
+  let scolded = -100
   const say = (id: string) => void lines.push(story.lines[id as Moment] ?? id)
   const goals = story.goals.map((g) => g.id)
   function enter(stage: Stage) {
@@ -260,6 +261,11 @@ export function makeMission(
     if (over() || killed + hurt === 0) return
     s.civilianDead += killed
     s.civilianHurt += hurt
+    // Free play has no orders to break: it goes on, with a word from Overwatch now and then.
+    if (free) {
+      if (s.time - scolded > 45) ((scolded = s.time), say('civilianHarm'))
+      return
+    }
     if (rule.strict || s.civilianDead > rule.harm) {
       if (s.civilianDead >= rule.harm) return lose('civilians')
     }

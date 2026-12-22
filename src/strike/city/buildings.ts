@@ -90,6 +90,15 @@ vec4 dig(vec2 p,vec3 t,vec2 lo,vec2 hi,float depth){
  float s=min(k.x,k.y);if(s<depth)return vec4(p+m*s,k.x<k.y?1.:2.,s/depth);return vec4(p+m*depth,0.,1.);
 }
 vec3 render(vec3 paint,vec2 uv,float seed){vec3 t=texture2D(plasterMap,uv/5.3+seed*7.).rgb;float l=dot(t,vec3(.4,.4,.2));return paint*mix(.72,1.1,smoothstep(.12,.36,l));}
+/** The same window when it is only a few pixels tall: its average colour, so it neither sparkles nor costs much. */
+vec3 speck(vec2 s,vec3 t,float depth,vec4 h,vec3 frame,vec3 wall,inout vec3 glow,vec3 warm,float litChance){
+ float curtain=h.y>.5?max(0.,.72-.72*h.x):h.y>.32?.65-.4*h.x:0.,f=1.-(s.x-.14)*(s.y-.14)/(s.x*s.y)+.05;
+ vec3 col=mix(vec3(.034),mix(vec3(.19,.176,.154),vec3(.23,.2,.15),h.z)*.8,curtain);
+ vec2 side=clamp(depth*abs(t.xy)/t.z/s,0.,1.);side.x*=1.-side.y;
+ float lit=step(1.-litChance*cityLamps,fract(h.w*7.31+h.x)),seen=(1.-side.x-side.y)*(1.-f);
+ glow+=lit*seen*warm*mix(.55,1.2,h.z)*mix(.72,.45,curtain);glassy=seen*(1.-curtain*.25);
+ return mix(col,frame,f)*(1.-side.x-side.y)+wall*(side.y*(t.y>0.?.33:.84)+side.x*.58);
+}
 /** One pane with frame; returns colour, sets glassy and glow */
 vec3 pane(vec2 q,vec2 lo,vec2 hi,vec4 h,vec3 frame,inout vec3 glow,vec3 warm,float litChance){
  vec2 s=hi-lo,c=(q-lo)/s;float f=1.-cover(q,lo+.07,hi-.07);float mid=band(q.x,(lo.x+hi.x)*.5-.035,(lo.x+hi.x)*.5+.035,px.x);
@@ -139,11 +148,11 @@ if(inner){
  float runs=smoothstep(.5,.86,streak.r)*smoothstep(H-7.,H,y)+smoothstep(.62,.9,streak.g)*.4;
  alb=mix(alb,alb*vec3(.4,.38,.35),clamp(runs*mix(.25,.95,b1),0.,.8));
  alb=mix(alb,alb*vec3(.46,.43,.38),smoothstep(1.6,0.,y+grime.g*1.4-.7)*.75);
- alb=mix(alb,vec3(.42,.41,.39),smoothstep(.71,.74,nz(uv*.021+b3).a)*.55*step(.45,b2));
+ if(b2>.45)alb=mix(alb,vec3(.42,.41,.39),smoothstep(.71,.74,nz(uv*.021+b3).a)*.55);
  vec3 trim=b1>.5?vec3(.78,.77,.73):mix(paint*.55,vec3(.3),.3);
  vec3 frame=b3>.55?vec3(.72,.72,.7):b3>.25?vec3(.09,.085,.08):vec3(.2,.13,.08);vec3 warm=mix(vec3(1.,.6,.27),vec3(.95,.86,.7),step(.68,h.z))*mix(1.,1.6,h.y);
  vec2 lo=vec2(0.),hi=vec2(0.);float depth=.24,chance=.3;
- float isWin=0.;vec3 surround=trim;float edge=.0;
+ float isWin=0.;bool tiny=px.y>.42;vec3 surround=trim;float edge=.0;
  if(st==3.){
   // corrugated shed
   vec3 iron=texture2D(ironMap,uv/3.2).rgb;alb=paint*(.45+2.1*iron.g)*mix(.75,1.05,grime.r);
@@ -197,7 +206,7 @@ if(inner){
  if(isWin>.5){
   vec2 p=vec2(lx,ly);float c=cover(p,lo,hi);
   // runs under the sill, moulded surround, sill
-  float below=smoothstep(lo.y-1.5,lo.y,ly)*step(ly,lo.y)*band(lx,lo.x-.12,hi.x+.12,.18);alb*=1.-below*.32*smoothstep(.35,.75,nz(vec2(u*.4,y*.03)+seed).g);
+  if(!tiny){float below=smoothstep(lo.y-1.5,lo.y,ly)*step(ly,lo.y)*band(lx,lo.x-.12,hi.x+.12,.18);alb*=1.-below*.32*smoothstep(.35,.75,nz(vec2(u*.4,y*.03)+seed).g);}
   if(edge>0.)alb=mix(alb,trim*(.85+.15*grime.g),cover(p,lo-vec2(edge),hi+vec2(edge)));
   float sill=cover(p,vec2(lo.x-.12,lo.y-.11),vec2(hi.x+.12,lo.y));if(isWin<1.5)alb=mix(alb,trim,sill);alb*=1.-.4*cover(p,vec2(lo.x-.1,lo.y-.2),vec2(hi.x+.1,lo.y-.11));
   float shut=isWin<1.5&&open?step(.5,b3)*step(st==4.?0.:.68,b2):0.;
@@ -205,8 +214,11 @@ if(inner){
   if(shut>.5){float half_=(hi.x-lo.x)*.5;float sh=max(cover(p,vec2(lo.x-half_-.04,lo.y),vec2(lo.x-.04,hi.y)),cover(p,vec2(hi.x+.04,lo.y),vec2(hi.x+half_+.04,hi.y)))*step(h.y,.9);
    alb=mix(alb,leaf*(.75+.5*step(.5,fract(ly*11.))*smoothstep(.06,.02,px.y))*(.8+.4*grime.g),sh);}
   if(c>0.){
-   vec4 g=dig(p,t,lo,hi,depth);vec2 q=g.xy;vec3 f;vec3 gl=vec3(0.);
-   if(isWin>2.5&&g.z<.5){vec4 k=vec4(h.yzwx);vec2 wl=vec2(lo.x+.45,-.2),wh=vec2(hi.x-(h.x>.5?.45:1.2),hi.y-.25);float in_=cover(q,wl,wh);f=mix(alb*.72,pane(q,wl,wh,k,frame,gl,warm,chance),in_);glassy*=in_;gl*=in_;f*=.62;}
+   vec4 g=vec4(0.);vec2 q=p;vec3 f;vec3 gl=vec3(0.);
+   if(tiny){f=speck(hi-lo,t,depth,h,isWin>2.5?mix(frame,alb,.5):frame,alb,gl,warm,chance);if(isWin>2.5){f=mix(f,alb*.5,.25);glassy*=.5;}}
+   else{g=dig(p,t,lo,hi,depth);q=g.xy;}
+   if(tiny){}
+   else if(isWin>2.5&&g.z<.5){vec4 k=vec4(h.yzwx);vec2 wl=vec2(lo.x+.45,-.2),wh=vec2(hi.x-(h.x>.5?.45:1.2),hi.y-.25);float in_=cover(q,wl,wh);f=mix(alb*.72,pane(q,wl,wh,k,frame,gl,warm,chance),in_);glassy*=in_;gl*=in_;f*=.62;}
    else if(g.z>.5){f=(g.z>1.5?(t.y>0.?alb*.4:alb*1.02):alb*.7)*(1.-.35*g.w);}
    else{f=pane(q,lo,hi,h,frame,gl,warm,chance);if(shut>.5&&h.y>.9){f=leaf*(.7+.4*step(.5,fract(q.y*11.)));glassy=0.;gl*=0.;}
     // head and jamb shade on the pane
@@ -214,7 +226,7 @@ if(inner){
    #ifdef TARGETS
    float hit=smoothstep(.04,.3,vD.x)*step(h1(key+3.3)*.45+.75*length(vL-vD.yzw)/(4.+vD.x*20.),.3+vD.x*.75);if(hit>.5&&g.z<.5){f=vec3(.008);glassy*=.0;gl*=0.;}
    #endif
-   alb=mix(alb,f,c);glow+=gl*c*1.5;glassy*=c;rough=mix(rough,mix(.55,.06,glassy),c);bump=vec3((h.xy-.5)*.018*glassy,0.);
+   alb=mix(alb,f,c);glow+=gl*c*1.5;glassy*=c;rough=mix(rough,mix(.55,tiny?.2:.06,glassy),c);bump=vec3((h.xy-.5)*(tiny?0.:.018)*glassy,0.);
   }
  }
  if(st!=3.&&st!=2.)alb=mix(alb,trim*.8,band(y,H+.02,H+.2,px.y)*.7);
@@ -233,7 +245,7 @@ if(inner){
  // flat roofs: membrane, screed, painted waterproofing, all stained and patched
  vec2 q=vL.xz;float r=fract(seed*29.7);vec4 w=nz(vW.xz*.021+seed),w2=nz(vW.xz*.0071-seed);
  vec3 a=r<.34?vec3(.4,.39,.365):r<.56?vec3(.62,.61,.58):r<.7?vec3(.36,.2,.15):r<.8?vec3(.24,.33,.3):r<.9?vec3(.2,.2,.2):vec3(.47,.44,.38);
- float t=dot(texture2D(concreteMap,vW.xz/6.1+seed).rgb,vec3(.33));alb=a*(.42+2.5*t);alb*=mix(.62,1.12,w.r);
+ float t=dot(texture2D(concreteMap,vW.xz/6.1+seed).rgb,vec3(.33));alb=a*(.42+2.5*t);alb*=mix(.62,1.12,w.r)*mix(.84,1.12,nz(vW.xz*.17+seed).g);
  vec2 e=vec2(W,D)*.5-abs(q);float rim=min(e.x,e.y);
  if(fc==6){alb=mix(alb,alb*.5,smoothstep(1.7,.2,rim+w.g*1.6-.6)*.75);alb=mix(alb,alb*vec3(.55,.54,.52),smoothstep(.52,.7,w2.g)*.6);alb=mix(alb,vec3(.5,.49,.46),step(.9,h1(floor(q/2.7)+seed*9.))*.35);
   float seam=band(mod(q.x+40.,3.1),-.04,.05,max(fwidth(q.x),1e-4));alb*=1.-.2*seam;float pond=smoothstep(.58,.72,w2.r);rough=mix(.9,.5,pond*.6);alb*=1.-.25*pond;rough=mix(rough,.08,pond*cityWet);ao=smoothstep(-.2,.9,rim)*.35+.65;}
@@ -252,7 +264,7 @@ if(vD.x>.001){
 #endif
 diffuseColor.rgb=alb;
 `
-type Slot = { mesh: T.Mesh<T.InstancedBufferGeometry>; first: number }
+type Slot = { mesh: T.Mesh<T.InstancedBufferGeometry>; write(b: Body, i: number): void }
 
 function signs() {
   const names = [
@@ -389,14 +401,14 @@ vD=a4;
     return { material, depth }
   }
   const root = new T.Group()
-  const build = (list: Body[], targets: boolean): Slot => {
+  const build = (list: Body[], targets: boolean, room = list.length): Slot => {
     const g = new T.InstancedBufferGeometry()
     g.setAttribute('position', new T.Float32BufferAttribute(new Float32Array((base.shape.length / 4) * 3), 3))
     g.setAttribute('shape', new T.Float32BufferAttribute(base.shape, 4))
     g.setAttribute('normal', new T.Float32BufferAttribute(base.normal, 3))
     g.setAttribute('face', new T.Float32BufferAttribute(base.face, 1))
-    const data = [0, 1, 2, 3].map(() => new Float32Array(list.length * 4))
-    list.forEach((b, i) => {
+    const data = [0, 1, 2, 3].map(() => new Float32Array(room * 4))
+    const write = (b: Body, i: number) => {
       data[0].set([b.x, b.y, b.z, b.heading], i * 4)
       data[1].set([b.w, b.h, b.d, b.pitch], i * 4)
       data[2].set([...b.colour, b.seed], i * 4)
@@ -404,13 +416,14 @@ vD=a4;
         [b.style, b.floors, b.flags, b.style >= Style.slab ? 0 : Math.round(b.bay * 20) * 100 + b.ground],
         i * 4,
       )
-    })
+    }
+    list.forEach(write)
     data.forEach((d, i) => g.setAttribute('a' + i, new T.InstancedBufferAttribute(d, 4)))
     if (targets)
       for (const n of ['a4', 'a5'])
         g.setAttribute(
           n,
-          new T.InstancedBufferAttribute(new Float32Array(list.length * 4), 4).setUsage(T.DynamicDrawUsage),
+          new T.InstancedBufferAttribute(new Float32Array(room * 4), 4).setUsage(T.DynamicDrawUsage),
         )
     g.instanceCount = list.length
     const { material, depth } = make(targets),
@@ -419,18 +432,18 @@ vD=a4;
     mesh.frustumCulled = false
     mesh.castShadow = mesh.receiveShadow = true
     root.add(mesh)
-    return { mesh, first: 0 }
+    return { mesh, write }
   }
-  build(
-    plan.bodies.filter((b) => b.target < 0),
-    false,
-  )
+  const plain = plan.bodies.filter((b) => b.target < 0),
+    whole = build(plain, false).mesh.geometry,
+    place = new Map(plain.map((b, i) => [b, i]))
   // Destructible ones carry hidden floors and cross walls that show once they are torn open.
   const list: Body[] = [],
-    parts: number[][] = plan.targets.map(() => [])
-  plan.targets.forEach((t, k) => {
-    const b = plan.bodies[t.body],
-      push = (o: Partial<Body>) => parts[k].push(list.push({ ...b, ...o }) - 1)
+    parts: number[][] = []
+  const split = (b: Body) => {
+    const own: number[] = [],
+      push = (o: Partial<Body>) => own.push(list.push({ ...b, ...o }) - 1)
+    parts.push(own)
     push({})
     const fh = b.floors > 1 ? (b.h - b.ground) / (b.floors - 1) : b.h
     push({ style: Style.slab, floors: 0.1, w: b.w - 0.12, d: b.d - 0.12, pitch: 0 })
@@ -447,12 +460,41 @@ vD=a4;
       push({ style: Style.wall, floors: 0, flags: b.w * 0.2, w: b.w, d: b.d - 0.2, pitch: 0 })
       push({ style: Style.wall, floors: 1, flags: b.d * 0.06, w: b.w - 0.2, d: b.d, pitch: 0 })
     }
-  })
-  const live = build(list, true).mesh.geometry,
+    return own
+  }
+  for (const t of plan.targets) split(plan.bodies[t.body])
+  const room = plan.bodies.reduce((n, b) => n + 5 + b.floors, 0),
+    broken = build(list, true, room),
+    live = broken.mesh.geometry,
     damage = live.getAttribute('a4') as T.InstancedBufferAttribute,
     fall = live.getAttribute('a5') as T.InstancedBufferAttribute
+  /** Send only the changed instances to the graphics card. */
+  const touch = (g: T.BufferGeometry, names: string[], first: number, n = 1) => {
+    for (const name of names) {
+      const a = g.getAttribute(name) as T.InstancedBufferAttribute
+      a.addUpdateRange(first * 4, n * 4)
+      a.needsUpdate = true
+    }
+  }
+  const hide = (b: Body) => {
+    const i = place.get(b)
+    if (i === undefined) return
+    whole.getAttribute('a0').setY(i, -500)
+    whole.getAttribute('a1').setXYZW(i, 0, 0, 0, 0)
+    touch(whole, ['a0', 'a1'], i)
+  }
   return {
     root,
+    hide,
+    /** Swap a plain building for one that can be torn open. Returns its number for set(). */
+    adopt(b: Body) {
+      const own = split(b)
+      for (const i of own) broken.write(list[i], i)
+      live.instanceCount = list.length
+      touch(live, ['a0', 'a1', 'a2', 'a3'], own[0], own.length)
+      hide(b)
+      return parts.length - 1
+    },
     /** Local hit point, damage 0..1, collapse 0..1 and lean */
     set(
       k: number,
@@ -468,7 +510,7 @@ vD=a4;
         damage.setXYZW(i, amount, hx, hy, hz)
         fall.setXYZW(i, collapse, lx, lz, 0)
       }
-      damage.needsUpdate = fall.needsUpdate = true
+      touch(live, ['a4', 'a5'], parts[k][0], parts[k].length)
     },
     dispose() {
       signMap.dispose()

@@ -1350,7 +1350,7 @@ export function makeEffects(ctx: Context, ground?: (x: number, z: number) => num
     flare,
     wound,
     rain,
-    update(step, camera) {
+    update(step, camera, lines = renderer.domElement.height) {
       const dt = Math.min(step, 0.1)
       now += dt
       camera.updateMatrixWorld()
@@ -1367,7 +1367,7 @@ export function makeEffects(ctx: Context, ground?: (x: number, z: number) => num
         a.l.intensity = a.power * k * k * (0.85 + 0.15 * Math.sin(now * 61))
       }
       lamps.forEach(setLamp)
-      const pixel = 2 / (camera.projectionMatrix.elements[5] * renderer.domElement.height)
+      const pixel = 2 / (camera.projectionMatrix.elements[5] * lines)
       streaks.u.now.value = marks.u.now.value = ribbons.u.now.value = now
       streaks.u.pixel.value = rains.u.pixel.value = pixel * 0.6
       ;(ribbons.u.wind.value as T.Vector3).copy(wind)
