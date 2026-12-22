@@ -311,7 +311,10 @@ extension Session {
 @main struct Runner {
     @MainActor static func main() {
         let args = CommandLine.arguments
-        let root = URL(fileURLWithPath: args[1]).standardizedFileURL.deletingLastPathComponent()
+        // Relative to its parent, like the address the real app bundle hands out.
+        let web = URL(fileURLWithPath: args[1]).standardizedFileURL.deletingLastPathComponent()
+        let root = URL(fileURLWithPath: web.lastPathComponent, isDirectory: true,
+                       relativeTo: web.deletingLastPathComponent())
         let folder = URL(fileURLWithPath: args[2])
         let id = UUID(uuidString:args[3])!
         let suite = "local.asteria.tests." + id.uuidString

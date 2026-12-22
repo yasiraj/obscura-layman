@@ -32,7 +32,8 @@ final class BreakwaterController: NSObject, NSApplicationDelegate, NSWindowDeleg
          defaults: UserDefaults = .standard,
          store: WKWebsiteDataStore? = nil,
          panels: PanelProvider? = nil) {
-        self.root = root
+        // The bundle hands out a relative address, which loses its start when a route is added to it.
+        self.root = root.absoluteURL
         self.defaults = defaults
         self.store = store ?? .default()
         self.panels = panels ?? MacPanels()
@@ -164,7 +165,7 @@ final class BreakwaterController: NSObject, NSApplicationDelegate, NSWindowDeleg
         section = ""
         var url = entry
         if let route = defaults.string(forKey: "LastWorkspace"), validRoute(route) {
-            var components = URLComponents(url: entry, resolvingAgainstBaseURL: false)
+            var components = URLComponents(url: entry, resolvingAgainstBaseURL: true)
             components?.fragment = route
             url = components?.url ?? entry
         }
