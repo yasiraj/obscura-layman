@@ -1,17 +1,17 @@
 // Build an allowlisted static site. The web encodes keep the source frame counts
 // and dimensions. The native app bundles the original recordings.
-import { copyFile, mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 const site = 'output/operation-breakwater'
 const clips = [
-  ['Asteria-Matched-Views', 6600],
-  ['Helios-07-Satellite', 4100],
-  ['Skylark-04-Drone', 4300],
-  ['Skylark-04-External', 4300],
-  ['Asteria-Range-04', 4300],
+  ['Asteria-Matched-Views', 5600],
+  ['Helios-07-Satellite', 3500],
+  ['Skylark-04-Drone', 3650],
+  ['Skylark-04-External', 3650],
+  ['Asteria-Range-04', 3650],
 ]
 const absent = []
 for (const [name] of clips) {
@@ -31,6 +31,11 @@ if (!(await stat('dist/index.html').catch(() => null))) {
   console.error('Missing dist/index.html. Run npm run build first.')
   process.exit(1)
 }
+// Strike travels as a small page with separate files, not as the single offline file.
+const game = 'output/strike-web'
+execFileSync('npx', ['vite', 'build', '-c', 'vite.strike.config.ts', '--mode', 'web', '--logLevel', 'warn'], {
+  stdio: 'inherit',
+})
 const dir = join(site, 'recordings')
 await mkdir(dir, { recursive: true })
 const temp = await mkdtemp(join(tmpdir(), 'breakwater-encode-'))
@@ -74,9 +79,9 @@ try {
         '-vcodec',
         'libx264',
         '-threads',
-        '5',
+        '3',
         '-preset',
-        'medium',
+        'slow',
         '-pix_fmt',
         'yuv420p',
         '-b:v',
@@ -105,6 +110,17 @@ try {
     const output = join(site, name)
     await copyFile(join('dist', name), output)
     bytes += (await stat(output)).size
+  }
+  // File names carry a hash of their contents, so the folder is replaced as a whole.
+  await rm(join(site, 'strike'), { recursive: true, force: true })
+  await mkdir(join(site, 'strike'))
+  for (const name of ['strike.html', ...(await readdir(join(game, 'strike'))).map((f) => join('strike', f))]) {
+    assert(
+      /^strike(\.html|\/[\w.-]+\.(js|css|webp|hdr|bin|m4a|png|woff2))$/.test(name),
+      'Unexpected game file ' + name,
+    )
+    await copyFile(join(game, name), join(site, name))
+    bytes += (await stat(join(site, name))).size
   }
   await copyFile('src/branding/social.png', join(site, 'social.png'))
   // Search engines stay out. Link preview bots may read the page and its image.
@@ -145,6 +161,10 @@ try {
                   "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
               },
             ],
+          },
+          {
+            source: '/strike/(.*)',
+            headers: [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }],
           },
           {
             source: '/recordings/(.*)',

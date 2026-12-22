@@ -779,6 +779,12 @@ time {
     --right: 267px;
   }
 }
+/* School and office laptops are often 1024 to 1366 wide: the way into the game still fits there. */
+@media (min-width: 931px) and (hover: hover) and (pointer: fine) {
+  .top-actions .top-game {
+    display: inline-flex;
+  }
+}
 @media (max-width: 930px) {
   :root {
     --left: min(328px, 87vw);
@@ -850,6 +856,12 @@ time {
   }
   .operation span {
     max-width: calc(100vw - 184px);
+  }
+}
+/* The game needs a mouse and a keyboard. It stays in the brand menu. */
+@media (hover: none), (pointer: coarse) {
+  .top-game {
+    display: none;
   }
 }
 @keyframes slide {

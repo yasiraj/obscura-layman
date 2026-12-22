@@ -54,3 +54,10 @@ work/video/frame*.html
 
 # Internal working notes
 work/plan.md
+
+# Strike test-page lock, test pictures and backups
+work/strike-lab/.gpu-lock/
+work/strike-lab/**/*.png
+work/strike-lab/**/*.jpg
+work/strike-lab/*-before.*
+work/crisp/

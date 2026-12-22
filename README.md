@@ -20,6 +20,15 @@ The included scenario, Operation Breakwater, is a six-hour maritime exercise in 
 - **Timeline:** 84 scripted events. Opening one on the map moves the clock to that moment.
 - **Briefing:** notes, bookmarks, tasks and events, for printing or export as Markdown or JSON.
 
+### Strike, the game
+
+`strike.html` is a separate, equally fictional game in the same world. Open it from the gamepad button or the brand menu.
+
+- **Three missions:** Glass Harbour (a drone over a port city, then a jet), Night Lantern (a dark strait with one armed freighter among honest ones) and Long Shadow (a canyon run at dusk).
+- **Free play:** fly the drone or the jet by day, dusk, night or storm, with no story.
+- **Choices count:** suspects and ships must be identified by evidence, and harm to civilians costs points or ends the mission.
+- **Needs:** a mouse, a keyboard and graphics acceleration. Choose Low graphics on an older computer. The picture also gets coarser by itself when the computer falls behind.
+
 The build puts the app, map, fonts and models in one HTML file that works offline. Notes, saved views, settings and Range assessments stay in local browser storage.
 
 ## Quick start
@@ -39,7 +48,9 @@ Open the local address that Vite prints. To make a production build:
 npm run build
 ```
 
-Then open `dist/index.html` directly. No web server or API key is required.
+Then open `dist/index.html` directly, or `dist/strike.html` for the game. No web server or API key is required.
+
+For hosting, `node scripts/web.mjs` puts a static site in `output/operation-breakwater`. There the game is split into small cached files, so its menu opens quickly. This step needs the recordings and FFmpeg.
 
 Use a desktop browser with WebGL 2 and graphics acceleration for the 3D cameras. Without WebGL 2, the recordings can still play and Range shows a labeled 2D schematic.
 
@@ -117,6 +128,7 @@ npm run test:package
 | Path | Contents |
 | --- | --- |
 | `src/` | The React app. `data.ts` holds the fictional records and `model.ts` the shared types |
+| `src/strike/`, `strike.html` | Strike, the game |
 | `src/map/`, `src/imagery/`, `src/range/`, `src/graph/`, `src/analysis/` | The main workspaces. Timeline is in `analysis/` |
 | `src/assets/` | Prepared map textures, elevation and still images |
 | `macos/` | Swift wrapper, icon and build script |

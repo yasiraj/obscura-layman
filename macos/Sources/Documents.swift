@@ -88,7 +88,7 @@ extension BreakwaterController {
                                didReceive message: WKScriptMessage,
                                replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
         guard message.name == "breakwater", message.webView === web, message.frameInfo.isMainFrame,
-              localPage(message.frameInfo.request.url), let body = message.body as? [String: Any],
+              workspacePage(message.frameInfo.request.url), let body = message.body as? [String: Any],
               let action = body["action"] as? String else {
             replyHandler(false, nil)
             return
@@ -136,7 +136,7 @@ extension BreakwaterController {
     // The in-page file input and File > Open both use the same native picker.
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor @Sendable ([URL]?) -> Void) {
-        guard frame.isMainFrame, localPage(frame.request.url),
+        guard frame.isMainFrame, workspacePage(frame.request.url),
               window.attachedSheet == nil else { completionHandler(nil); return }
         panels.open(in: window) { url in completionHandler(url.map { [$0] }) }
     }

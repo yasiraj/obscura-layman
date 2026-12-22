@@ -179,6 +179,135 @@ struct CheckFailure: Error, CustomStringConvertible {
     }
 }
 
+// Stands in for the key window, so the check can hold the pointer without taking the user's focus.
+final class KeyWindow: NSWindow {
+    override var isKeyWindow: Bool { true }
+}
+
+extension Session {
+    func enterGame() async throws {
+        _ = try await js("document.querySelector('button[aria-label=\"Obscura Layman menu\"]').click()")
+        try await waitJS("Array.from(document.querySelectorAll('button')).some(b=>b.textContent.trim()==='Strike, the game')")
+        _ = try await js("Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='Strike, the game').click()")
+        try await until("game page") { self.native.gamePage(self.web.url) && !self.web.isLoading }
+        try await waitJS("document.querySelector('#strike a[href=\"./index.html\"]')")
+    }
+
+    func megabytes(_ key: String) -> Int {
+        guard web.responds(to: Selector((key))), let pid = web.value(forKey: key) as? Int32, pid > 0 else { return -1 }
+        var usage = rusage_info_v4()
+        let failed = withUnsafeMutablePointer(to: &usage) {
+            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
+        }
+        return failed == 0 ? Int(usage.ri_phys_footprint / 1_048_576) : -1
+    }
+    func memory(_ when: String) {
+        print("Memory", when, "page", megabytes("_webProcessIdentifier"), "MB, GPU", megabytes("_gpuProcessIdentifier"), "MB")
+    }
+
+    func game() async throws {
+        let commands = NSApp.mainMenu!.items.flatMap { $0.submenu?.items ?? [] }.filter { $0.representedObject is String }
+        let always: Set<String> = ["show", "credits", "guide"]
+        try await switchTo("graph")
+        memory("in the workspace")
+        try await enterGame()
+        memory("at the game menu")
+        try check(native.window.title.hasSuffix("Strike"), "Wrong title " + native.window.title)
+        for option in commands {
+            let name = option.representedObject as! String
+            if always.contains(name) { continue }
+            try check(native.validateMenuItem(option) == (name == "back"), "Menu state in the game: " + name)
+            if name != "back" { native.handleMenu(option) }
+            try check(option.state == .off, "Checked in the game: " + name)
+        }
+        native.dispatch("note")
+        let reply = try await web.callAsyncJavaScript("""
+          const send = (body) => webkit.messageHandlers.breakwater.postMessage(body)
+          return [await send({action:'state',view:'briefing',id:'none'}), await send({action:'save',name:'x.json',text:'{}'}), await send({action:'print'})]
+          """, in: nil, contentWorld: .page) as? [Bool]
+        try check(reply == [false, false, false], "The game reached the native bridge")
+        try check(native.section.isEmpty && panels.offered.isEmpty && panels.printJob.isEmpty && native.window.attachedSheet == nil,
+                  "A workspace command acted on the game")
+        for address in ["./START-HERE.txt", "./NOTICES.txt", "./recordings/Asteria-Range-04.mp4", "../Info.plist", "./",
+                        "https://example.org/", "http://127.0.0.1:9/strike.html", "data:text/html,x", "about:blank"] {
+            _ = try await web.callAsyncJavaScript("location.href = address", arguments: ["address": address], in: nil, contentWorld: .page)
+            try await Task.sleep(for: .milliseconds(180))
+            try check(native.window.attachedSheet == nil, "An alert opened for " + address)
+            try check(native.gamePage(web.url), "Left the game for " + address + ", now at " + String(describing: web.url))
+        }
+        _ = try await js("window.open('./index.html'); const f = document.createElement('iframe'); f.src = './index.html'; document.body.append(f); true")
+        try await Task.sleep(for: .milliseconds(300))
+        try check(try await js("(()=>{const f=document.querySelector('iframe');const n=f.contentDocument?.body?.childElementCount??0;f.remove();return n})()") as? Int == 0, "A frame opened a page")
+        print("Game page, idle workspace menus, closed bridge and refused addresses passed")
+
+        _ = try await js("document.querySelector('#strike a[href=\"./index.html\"]').click()")
+        try await until("way back") { !self.native.section.isEmpty && self.native.workspacePage(self.web.url) }
+        try await switchTo("objects")
+        try await enterGame()
+        try menu("back")
+        try await until("Go, Back from the game") { self.native.section == "objects" }
+        try await switchTo("timeline")
+        try menu("back")
+        try await until("history after the game") { self.native.section == "objects" }
+        print("Link back, Go > Back and the menus afterwards passed")
+
+        // WebKit fails a file outside the bundle instead of asking, so the app offers to reopen the workspace.
+        try await enterGame()
+        _ = try await js("location.href = 'file:///etc/hosts'; true")
+        try await until("refused outside file") { self.native.window.attachedSheet != nil }
+        try check(native.gamePage(web.url), "Opened a file outside the app")
+        native.window.endSheet(native.window.attachedSheet!, returnCode: .alertFirstButtonReturn)
+        try await until("workspace after the refusal") { self.native.section == "objects" }
+        print("A file outside the app was refused")
+    }
+
+    func pointer() async throws {
+        _ = try await js("""
+          window.pointer = []
+          for (const kind of ['pointerlockchange','pointerlockerror']) document.addEventListener(kind, () => pointer.push(kind + (document.pointerLockElement ? ' held' : '')))
+          window.addEventListener('blur', () => pointer.push('blur'))
+          document.querySelector('canvas').requestPointerLock()
+          true
+          """)
+        try await waitJS("pointer.length")
+    }
+
+    func flight() async throws {
+        // The workspace has no use for the pointer, and the app says so.
+        try await switchTo("imagery")
+        try await waitJS("document.querySelector('canvas')")
+        try await pointer()
+        try check(try await js("pointer.join()") as? String == "pointerlockerror", "The workspace held the pointer")
+        try await enterGame()
+        object_setClass(native.window, KeyWindow.self)
+        native.window.makeFirstResponder(web)
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: native.window)
+        // Start the mission for real: assets, shaders and a few seconds of flight.
+        _ = try await js("Array.from(document.querySelectorAll('button')).find(b=>/^Start mission/.test(b.textContent.trim())).click()")
+        let began = Date()
+        while try await js("document.querySelector('.strike-hud').dataset.screen") as? String != "drone" {
+            try check(Date().timeIntervalSince(began) < 45, "The mission did not load")
+            try check(native.gamePage(web.url), "The page was lost while loading")
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        print("Mission loaded in", String(format: "%.1f s", Date().timeIntervalSince(began)))
+        // At its menu the game lets go of the pointer, so ask again in flight, as a click does.
+        // The first frames can outlast a request's moment, so try as often as a player would click.
+        for _ in 0..<5 where try await js("!!document.pointerLockElement") as? Bool != true { try await pointer() }
+        try await Task.sleep(for: .seconds(4))
+        let events = try await js("pointer.join()") as? String ?? ""
+        try check(try await js("document.pointerLockElement === document.querySelector('canvas')") as? Bool == true,
+                  "The game could not hold the pointer: " + events + (NSApp.isActive ? "" : ", app not active"))
+        print("Pointer refused to the workspace, held for four seconds of flight")
+        memory("in flight")
+        try check(native.gamePage(web.url), "The page was lost in flight")
+        try menu("back")
+        try await until("back from the flight") { !self.native.section.isEmpty }
+        try await Task.sleep(for: .seconds(3))
+        memory("back in the workspace")
+    }
+}
+
 @main struct Runner {
     @MainActor static func main() {
         let args = CommandLine.arguments
@@ -203,6 +332,8 @@ struct CheckFailure: Error, CustomStringConvertible {
                 let run = Session(root:root,directory:folder,id:id,prefs:prefs)
                 try await run.start()
                 if args[4] == "first" { try await run.smoke() }
+                else if args[4] == "game" { try await run.game() }
+                else if args[4] == "flight" { try await run.flight() }
                 else {
                     try run.check(run.native.section == "briefing","Workspace did not survive a restart")
                     try await run.waitJS("document.querySelector('.briefing')?.innerText.includes('Isolated native workspace check')")

@@ -33,7 +33,8 @@ const fail = (message) => {
   process.exit(1)
 }
 
-if (!(await isFile('dist/index.html'))) fail('Missing dist/index.html. Run npm run build first.')
+for (const page of ['index.html', 'strike.html'])
+  if (!(await isFile(join('dist', page)))) fail(`Missing dist/${page}. Run npm run build first.`)
 const library = []
 for (const name of await readdir('dist', { recursive: true })) {
   if (name.split('/').some((s) => s.startsWith('.'))) continue
@@ -54,8 +55,11 @@ async function macProblem() {
   if (!(await isFile(join(app, 'Contents/Info.plist')))) return `${app} is not built. Run macos/build.sh`
   for (const name of movies)
     if (!(await isFile(join(web, name)))) return `the built app has no ${name}. Run macos/build.sh again`
-  const [built, current] = await Promise.all([readFile(join(web, 'index.html')), readFile('dist/index.html')])
-  if (!built.equals(current)) return 'the built app does not match dist. Run macos/build.sh again'
+  for (const page of ['index.html', 'strike.html']) {
+    const built = await readFile(join(web, page)).catch(() => null)
+    if (!built?.equals(await readFile(join('dist', page))))
+      return `${page} in the built app does not match dist. Run macos/build.sh again`
+  }
 }
 
 const temp = await mkdtemp(resolve('.asteria-package-'))

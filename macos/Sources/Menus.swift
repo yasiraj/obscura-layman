@@ -93,11 +93,15 @@ extension BreakwaterController: NSMenuItemValidation {
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         guard let name = item.representedObject as? String else { return true }
-        item.state = (name == section || (name == "focus" && focused)) ? .on : .off
+        item.state = (name == section || (name == "focus" && focused && !section.isEmpty)) ? .on : .off
         if name == "show" || name == "credits" || name == "guide" { return true }
-        if section.isEmpty || dialogOpen || window.attachedSheet != nil { return false }
-        if name == "back" { return web.canGoBack }
-        if name == "forward" { return web.canGoForward }
+        if dialogOpen || window.attachedSheet != nil { return false }
+        // History is the way out of the game, where every other command is off.
+        if !section.isEmpty || gamePage(web.url) {
+            if name == "back" { return web.canGoBack }
+            if name == "forward" { return web.canGoForward }
+        }
+        if section.isEmpty { return false }
         return section != "range" || !["open","backup","save","print","note"].contains(name)
     }
 
@@ -117,7 +121,7 @@ extension BreakwaterController: NSMenuItemValidation {
     }
 
     func dispatch(_ name: String, extra: [String:String] = [:]) {
-        guard localPage(web.url), window.attachedSheet == nil else { return }
+        guard workspacePage(web.url), window.attachedSheet == nil else { return }
         var command = extra
         command["name"] = name
         web.callAsyncJavaScript(

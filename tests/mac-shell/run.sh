@@ -26,5 +26,6 @@ xcrun swiftc -parse-as-library -swift-version 6 -target "$(uname -m)-apple-macos
   macos/Sources/Application.swift macos/Sources/Menus.swift macos/Sources/Documents.swift \
   tests/mac-shell/Checks.swift -o "$runner"
 if [[ -n "${CLEAN_TEST_ID:-}" ]]; then "$runner" "$page" "$work" "$CLEAN_TEST_ID" clean; fi
-"$runner" "$page" "$work" "$store" first
-"$runner" "$page" "$work" "$store" second
+# Name parts after the page to run only those: first second game flight
+if (( $# > 1 )); then parts=("${@:2}"); else parts=(first second game flight); fi
+for part in "${parts[@]}"; do "$runner" "$page" "$work" "$store" "$part"; done

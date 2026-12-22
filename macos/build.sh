@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 out=output/mac
 name="Obscura Layman.app"
-if [[ ! -f dist/index.html || ! -f dist/NOTICES.txt ]]; then
+if [[ ! -f dist/index.html || ! -f dist/strike.html || ! -f dist/NOTICES.txt ]]; then
   echo "Missing the web build in dist. Run npm ci and npm run build first." >&2
   exit 1
 fi
@@ -18,7 +18,7 @@ web="$contents/Resources/Web"
 mkdir -p "$contents/MacOS" "$web/recordings"
 cp macos/Info.plist "$contents/"
 cp macos/icon/ObscuraLayman.icns "$contents/Resources/"
-cp dist/index.html dist/NOTICES.txt "$web/"
+cp dist/index.html dist/strike.html dist/NOTICES.txt "$web/"
 cp macos/START-HERE.txt "$web/START-HERE.txt"
 missing=()
 for film in Asteria-Matched-Views Asteria-Range-04 Helios-07-Satellite Skylark-04-Drone Skylark-04-External; do

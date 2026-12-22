@@ -22,6 +22,7 @@ import {
   ArrowRight,
   FolderOpen,
   Archive,
+  Gamepad2,
 } from 'lucide-react'
 import { useMission } from './mission'
 import { Pop, Button } from './ui'
@@ -85,6 +86,10 @@ export function Header() {
                 </button>
               ))}
               <hr />
+              <button onClick={() => location.assign('./strike.html')}>
+                <Gamepad2 />
+                Strike, the game
+              </button>
               <button onClick={() => m.setModal('about')}>
                 <Info />
                 About this exercise
@@ -202,6 +207,13 @@ export function Header() {
             </div>
           )}
         </Pop>
+        <Button
+          label="Play Strike, the game"
+          className="top-help top-game"
+          onClick={() => location.assign('./strike.html')}
+        >
+          <Gamepad2 />
+        </Button>
         <Button label="Help and keyboard shortcuts" className="top-help" onClick={() => m.setModal('help')}>
           <CircleHelp />
         </Button>

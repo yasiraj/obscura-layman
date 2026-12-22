@@ -16,6 +16,7 @@ final class BreakwaterController: NSObject, NSApplicationDelegate, NSWindowDeleg
     ]
     let root: URL
     var entry: URL { root.appendingPathComponent("index.html") }
+    var game: URL { root.appendingPathComponent("strike.html") }
     let defaults: UserDefaults
     let store: WKWebsiteDataStore
     let panels: PanelProvider
@@ -53,6 +54,10 @@ final class BreakwaterController: NSObject, NSApplicationDelegate, NSWindowDeleg
         config.websiteDataStore = store
         config.mediaTypesRequiringUserActionForPlayback = []
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        // Otherwise WebKit keeps a page after you leave it, and the game holds over 1 GB.
+        if config.preferences.responds(to: NSSelectorFromString("_setUsesPageCache:")) {
+            config.preferences.setValue(false, forKey: "usesPageCache")
+        }
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "breakwater")
         let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let size = NSSize(width: min(1720, max(1024, visible.width - 54)),
@@ -100,11 +105,25 @@ final class BreakwaterController: NSObject, NSApplicationDelegate, NSWindowDeleg
         web?.configuration.userContentController.removeScriptMessageHandler(forName: "breakwater", contentWorld: .page)
     }
 
-    // Only navigate within the embedded entry page. Local charts and MP4s
+    // Only navigate between the workspace and the game. Local charts and MP4s
     // are read-only resources. Only the two attribution links leave the app.
     func localPage(_ url: URL?) -> Bool {
         guard let url, url.isFileURL else { return false }
-        return url.standardizedFileURL.path == entry.standardizedFileURL.path
+        return workspacePage(url) || gamePage(url)
+    }
+
+    // Only the workspace may use the native bridge and the workspace menus.
+    func workspacePage(_ url: URL?) -> Bool { same(url, entry) }
+    func gamePage(_ url: URL?) -> Bool { same(url, game) }
+    private func same(_ url: URL?, _ page: URL) -> Bool {
+        guard let url, url.isFileURL else { return false }
+        return url.standardizedFileURL.path == page.standardizedFileURL.path
+    }
+
+    // WebKit asks its host before a page may hold the pointer. Only the game uses it.
+    @objc(_webViewDidRequestPointerLock:completionHandler:)
+    func webViewDidRequestPointerLock(_ webView: WKWebView, completionHandler: @escaping @MainActor (Bool) -> Void) {
+        completionHandler(gamePage(webView.url))
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
@@ -118,6 +137,22 @@ final class BreakwaterController: NSObject, NSApplicationDelegate, NSWindowDeleg
             NSWorkspace.shared.open(url)
         }
         decisionHandler(.cancel)
+    }
+
+    // The game sends no state, so the last workspace must not keep its menus enabled.
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        guard gamePage(webView.url) else { return }
+        readiness?.cancel()
+        section = ""
+        dialogOpen = false
+        window.title = Self.appName + " — Strike"
+    }
+
+    // If WebKit does keep the workspace, going back restores it with nothing new to report.
+    // It reports its state whenever a dialog comes or goes, so this asks for that report.
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard section.isEmpty, workspacePage(webView.url) else { return }
+        webView.evaluateJavaScript("document.body.append(document.createElement('dialog')); document.body.lastChild.remove()")
     }
 
     func loadApp() {

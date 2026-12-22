@@ -1,0 +1,253 @@
+/** Sky, sun, fog and exposure presets shared by both cockpits. */
+import * as T from 'three'
+import type { Assets } from './assets'
+import { clamp, lerp, random, smooth } from './util'
+export type Weather = 'day' | 'dusk' | 'night' | 'storm'
+type Preset = {
+  sky: string
+  /** compass bearing of the sun in the scene, and its height, in degrees */
+  sun: [number, number]
+  colour: string
+  power: number
+  env: number
+  sky_: number
+  fog: string
+  haze: number
+  exposure: number
+  deep: string
+  shallow: string
+  wind: number
+  lamps: number
+  rain: number
+}
+export const presets: Record<Weather, Preset> = {
+  day: {
+    sky: 'kloofendal_48d_partly_cloudy_puresky',
+    sun: [128, 47],
+    colour: '#fff0d6',
+    power: 4.1,
+    env: 0.62,
+    sky_: 1,
+    fog: '#a9c3d8',
+    haze: 0.000055,
+    exposure: 0.86,
+    deep: '#06304a',
+    shallow: '#1b6a72',
+    wind: 1,
+    lamps: 0,
+    rain: 0,
+  },
+  dusk: {
+    sky: 'belfast_sunset_puresky',
+    sun: [110, 9],
+    colour: '#ffb271',
+    power: 3.1,
+    env: 0.56,
+    sky_: 0.9,
+    fog: '#a39397',
+    haze: 0.00009,
+    exposure: 0.92,
+    deep: '#0a2334',
+    shallow: '#1d4852',
+    wind: 0.8,
+    lamps: 0.75,
+    rain: 0,
+  },
+  night: {
+    sky: 'qwantani_moonrise_puresky',
+    sun: [150, 24],
+    colour: '#a9c2f2',
+    power: 0.34,
+    env: 0.16,
+    sky_: 0.17,
+    fog: '#2f4152',
+    haze: 0.0001,
+    exposure: 1.15,
+    deep: '#08243a',
+    shallow: '#0f4250',
+    wind: 0.8,
+    lamps: 1,
+    rain: 0,
+  },
+  storm: {
+    sky: 'kloofendal_overcast_puresky',
+    sun: [140, 38],
+    colour: '#cad5df',
+    power: 0.75,
+    env: 0.6,
+    sky_: 0.62,
+    fog: '#6d7a83',
+    haze: 0.00017,
+    exposure: 0.84,
+    deep: '#0b2029',
+    shallow: '#285359',
+    wind: 2.1,
+    lamps: 0.45,
+    rain: 1,
+  },
+}
+/** Tiling smooth noise for the storm's cloud layers. */
+function cloudNoise() {
+  const n = 256,
+    r = random(77),
+    sum = new Float32Array(n * n),
+    out = new Uint8Array(n * n * 4)
+  for (const [cells, gain] of [
+    [4, 0.42],
+    [8, 0.27],
+    [16, 0.17],
+    [32, 0.09],
+    [64, 0.05],
+  ]) {
+    const g = Float32Array.from({ length: cells * cells }, r),
+      step = cells / n
+    for (let y = 0; y < n; y++)
+      for (let x = 0; x < n; x++) {
+        const i = Math.floor(x * step),
+          j = Math.floor(y * step),
+          i1 = (i + 1) % cells,
+          j1 = (j + 1) % cells,
+          a = smooth(0, 1, x * step - i),
+          b = smooth(0, 1, y * step - j)
+        sum[y * n + x] +=
+          gain *
+          lerp(lerp(g[j * cells + i], g[j * cells + i1], a), lerp(g[j1 * cells + i], g[j1 * cells + i1], a), b)
+      }
+  }
+  for (let i = 0; i < n * n; i++) out.fill(clamp(sum[i]) * 255, i * 4, i * 4 + 4)
+  const t = new T.DataTexture(out, n, n)
+  t.wrapS = t.wrapT = T.RepeatWrapping
+  t.magFilter = T.LinearFilter
+  t.minFilter = T.LinearMipmapLinearFilter
+  t.generateMipmaps = true
+  t.needsUpdate = true
+  return t
+}
+export function makeWeather(renderer: T.WebGLRenderer, scene: T.Scene, assets: Assets) {
+  const sun = new T.DirectionalLight('#fff', 3)
+  const direction = new T.Vector3(0, 1, 0)
+  const fill = new T.HemisphereLight('#cfe2f5', '#6f6a5e', 0.35)
+  sun.castShadow = true
+  sun.shadow.mapSize.setScalar(2048)
+  sun.shadow.bias = -0.0004
+  scene.add(sun, sun.target, fill)
+  const noise = cloudNoise()
+  const dome = new T.Mesh(
+    new T.SphereGeometry(1, 48, 24),
+    new T.ShaderMaterial({
+      side: T.BackSide,
+      depthWrite: false,
+      depthTest: false,
+      uniforms: {
+        map: { value: null },
+        turn: { value: 0 },
+        power: { value: 1 },
+        fog: { value: new T.Color() },
+        flash: { value: 0 },
+        blend: { value: 0.12 },
+        storm: { value: 0 },
+        seconds: { value: 0 },
+        noise: { value: noise },
+        sun: { value: direction },
+      },
+      vertexShader: `varying vec3 d;void main(){d=position;vec4 p=projectionMatrix*vec4(mat3(viewMatrix)*position,1.);gl_Position=p.xyww;}`,
+      fragmentShader: `uniform sampler2D map;uniform sampler2D noise;uniform float turn,power,flash,blend,storm,seconds;uniform vec3 fog,sun;varying vec3 d;
+float bank(vec2 p){return texture2D(noise,p).r*.62+texture2D(noise,p*2.7+.3).r*.27+texture2D(noise,p*7.1).r*.11;}
+void main(){vec3 n=normalize(d);float a=atan(n.z,n.x)+turn;vec2 u=vec2(a/6.2831853+.5,clamp(asin(clamp(n.y,0.,1.))/1.5707963,.002,.998));
+vec3 c=textureLod(map,u,0.).rgb;c=c*c*.35+c*.65;c*=power*1.35;
+if(storm>0.){float up=max(n.y,0.);
+ // Upper deck, then low torn cloud on a flat layer: its perspective gives the sky depth.
+ c*=mix(.80,1.24,smoothstep(.30,.68,bank(n.xz/(up+.30)*.15+seconds*.0006)));
+ vec2 q=n.xz/(up+.085)*.115+vec2(seconds*.0016,seconds*.0007);float k=bank(q),m=smoothstep(.46,.66,k);
+ float lit=clamp(.5+(k-bank(q+normalize(sun.xz)*.03))*3.2,0.,1.);
+ c=mix(c,mix(fog*.34,c*1.25+fog*.16,lit),m*.9*smoothstep(.0,.07,up)*(1.-smoothstep(.55,1.,up)*.6));
+ // Rain shafts hang from the base; the strip under them stays pale and meets the sea.
+ float shaft=texture2D(noise,vec2(a*.42,up*.16+.2)).r;c=mix(c,fog*mix(.50,1.12,smoothstep(.34,.62,shaft)),exp(-up*11.)*.62);
+ c=mix(fog,c,smoothstep(.0,.055,n.y));
+}else c=mix(fog,c,smoothstep(-.005,blend,n.y));c+=flash*vec3(.55,.62,.75)*(.4+.6*c);
+float grain=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453)-.5;c*=1.+grain*.012;
+gl_FragColor=vec4(c,1.);
+#include <tonemapping_fragment>
+#include <colorspace_fragment>
+}`,
+    }),
+  )
+  dome.frustumCulled = false
+  dome.renderOrder = -100
+  scene.add(dome)
+  let env: T.WebGLRenderTarget | null = null
+  const state = { name: 'day' as Weather, preset: presets.day, sun, direction, flash: 0, lamps: { value: 0 } }
+  async function set(name: Weather) {
+    const p = presets[name]
+    const { view, light } = await assets.sky(p.sky)
+    // Find the brightest texel, so the painted sun and the real light agree.
+    const { data, width, height } = light.image as { data: Uint16Array; width: number; height: number }
+    let best = -1,
+      at = 0
+    for (let y = 0; y < height / 2; y += 2)
+      for (let x = 0; x < width; x += 2) {
+        const v = data[(y * width + x) * 4 + 1]
+        if (v > best) ((best = v), (at = x))
+      }
+    const painted = (at / width - 0.5) * Math.PI * 2
+    const bearing = (p.sun[0] * Math.PI) / 180,
+      up = (p.sun[1] * Math.PI) / 180
+    direction.set(Math.cos(bearing) * Math.cos(up), Math.sin(up), Math.sin(bearing) * Math.cos(up))
+    const u = dome.material.uniforms
+    u.map.value?.dispose()
+    u.map.value = view
+    u.turn.value = painted - bearing
+    u.power.value = p.sky_
+    ;(u.fog.value as T.Color).set(p.fog)
+    u.storm.value = p.rain
+    env?.dispose()
+    const pmrem = new T.PMREMGenerator(renderer)
+    env = pmrem.fromEquirectangular(light)
+    pmrem.dispose()
+    light.dispose()
+    scene.environment = env.texture
+    scene.environmentIntensity = p.env
+    scene.environmentRotation.y = painted - bearing
+    scene.fog = new T.FogExp2(p.fog, p.haze)
+    sun.color.set(p.colour)
+    sun.intensity = p.power
+    fill.intensity = name === 'night' ? 0.1 : 0.32
+    renderer.toneMappingExposure = p.exposure
+    state.name = name
+    state.preset = p
+    state.lamps.value = p.lamps
+  }
+  /** Fit the shadow box around what the camera is looking at. */
+  function follow(centre: T.Vector3, span: number) {
+    const c = sun.shadow.camera
+    const texel = (span * 2) / sun.shadow.mapSize.x
+    const x = Math.round(centre.x / texel) * texel,
+      z = Math.round(centre.z / texel) * texel
+    sun.target.position.set(x, 0, z)
+    sun.position.set(x, 0, z).addScaledVector(direction, 900)
+    if (Math.abs(c.right - span) > span * 0.02) {
+      c.left = c.bottom = -span
+      c.right = c.top = span
+      c.near = 100
+      c.far = 1700
+      c.updateProjectionMatrix()
+    }
+    sun.shadow.normalBias = texel * 1.4
+  }
+  const update = (dt: number) => {
+    state.flash = Math.max(0, state.flash - dt * 5)
+    dome.material.uniforms.flash.value = state.flash
+    dome.material.uniforms.seconds.value += dt
+  }
+  function dispose() {
+    dome.material.uniforms.map.value?.dispose()
+    dome.geometry.dispose()
+    noise.dispose()
+    dome.material.dispose()
+    env?.dispose()
+    sun.dispose()
+    fill.dispose()
+  }
+  return { state, set, follow, update, dispose }
+}
+export type Sky = ReturnType<typeof makeWeather>

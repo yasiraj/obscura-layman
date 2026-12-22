@@ -1,0 +1,403 @@
+/** The shell: menus, loading, pause, results and the frame loop around whichever flight is running. */
+import * as T from 'three'
+import { files, loadAssets, type Assets } from './assets'
+import { Offline, warm } from './bytes'
+import { makeHud, type Settings } from './hud'
+import { makeInput } from './input'
+import { places } from './maps'
+import { makeMission } from './mission'
+import { makePatrol } from './patrol'
+import { makePost } from './post'
+import { lines } from './script'
+import { makePace } from './sharp'
+import { makeSortie } from './sortie'
+import { makeSound, voiceFiles } from './sound'
+import { stories, type StoryId } from './stories'
+import type { Flight, Tools } from './stage'
+
+const breathe = () => new Promise<void>((r) => requestAnimationFrame(() => setTimeout(r, 0)))
+
+export function startGame(host: HTMLElement) {
+  const canvas = document.createElement('canvas')
+  canvas.className = 'strike-view'
+  canvas.tabIndex = -1
+  host.append(canvas)
+  const hud = makeHud(host)
+  const sound = makeSound()
+  let renderer: T.WebGLRenderer
+  try {
+    renderer = new T.WebGLRenderer({
+      canvas,
+      antialias: false,
+      powerPreference: 'high-performance',
+      stencil: false,
+    })
+  } catch {
+    hud.show('loading')
+    hud.loading(
+      -1,
+      'This game needs 3D graphics',
+      'Turn on hardware acceleration in the browser settings, then reload the page.',
+    )
+    return { dispose() {} }
+  }
+  renderer.shadowMap.enabled = true
+  renderer.shadowMap.type = T.PCFShadowMap
+  renderer.info.autoReset = false
+  const post = makePost(renderer)
+  const input = makeInput(canvas)
+  const bench = new URLSearchParams(location.search).has('lab')
+
+  let assets: Assets | null = null
+  let flight: (Flight & { debug: object }) | null = null
+  let tools: Tools | null = null
+  let last: Settings = { ...hud.settings }
+  let state: 'menu' | 'loading' | 'play' | 'pause' | 'result' = 'menu'
+  let ending = 0
+  let gone = false
+  let chosen = hud.settings.quality
+
+  // ---- picture size follows the frame rate
+  /** Scene pixels for each screen point: the most each quality asks for, and the least it accepts. */
+  const most = { low: 1, medium: 1.5, high: 2 }
+  const fewest = { low: 0.58, medium: 0.77, high: 1 }
+  const wanted = () => Math.min(devicePixelRatio, most[quality()])
+  /** Set when the chosen quality is too much for this computer. */
+  let tired = false
+  const quality = () => (tired ? 'low' : hud.settings.quality)
+  const sharp = makePace(0.77)
+  /** Starts again from the sharpest picture. */
+  function refresh() {
+    sharp.reset(Math.min(0.88, fewest[quality()] / wanted()))
+    resize()
+  }
+  function resize() {
+    const q = quality()
+    const ratio = wanted() * sharp.scale
+    renderer.setPixelRatio(1)
+    const w = Math.max(320, Math.round(innerWidth * ratio)),
+      h = Math.max(180, Math.round(innerHeight * ratio))
+    renderer.setSize(w, h, false)
+    post.resize(w, h, q)
+    if (flight) {
+      flight.stage.camera.aspect = innerWidth / innerHeight
+      flight.stage.camera.updateProjectionMatrix()
+      trim(q === 'low')
+    }
+  }
+  /** On Low, distant and small things cast no shadow, and the shadow picture is a quarter of the size. */
+  let trimmed: object | null = null
+  const spared: T.Object3D[] = []
+  function trim(on: boolean) {
+    const scene = flight!.stage.scene
+    if ((trimmed === scene) === on) return
+    trimmed = on ? scene : null
+    if (on) {
+      spared.length = 0
+      scene.traverse((o) => {
+        if (o.castShadow && / far$|stall/.test(o.name)) ((o.castShadow = false), spared.push(o))
+      })
+    } else for (const o of spared) o.castShadow = true
+    scene.traverse((o) => {
+      if (!(o instanceof T.DirectionalLight) || !o.castShadow) return
+      o.shadow.mapSize.setScalar(on ? 1024 : 2048)
+      o.shadow.map?.dispose()
+      o.shadow.map = null
+    })
+    renderer.shadowMap.needsUpdate = true
+  }
+  function pace(ms: number) {
+    if (bench) return
+    if (sharp.frame(ms)) resize()
+    // Fewer effects come before a really soft picture.
+    if (sharp.strained && !tired && hud.settings.quality !== 'low') ((tired = true), refresh())
+  }
+
+  const volumes = (s: Settings) => {
+    for (const k of ['master', 'voice', 'music', 'effects'] as const) sound.volume(k, s.volume[k])
+  }
+
+  async function load(craft: 'drone' | 'jet', settings: Settings, keep: Tools['mission'] | null) {
+    state = 'loading'
+    input.stop()
+    hud.pause(false)
+    hud.result(null)
+    hud.show('loading')
+    const free = settings.mode === 'free'
+    const story = stories[free ? 'harbour' : settings.story]
+    const map = free ? settings.map : story.jet.map
+    const title = craft === 'drone' ? 'Port Amara' : places[map]
+    const note =
+      craft === 'drone'
+        ? 'Warden 3 is climbing to its station'
+        : (Object.values(stories).find((s) => s.jet.map === map) ?? story).jet.loading
+    hud.loading(0, title, note)
+    await breathe()
+    flight?.dispose()
+    flight = null
+    try {
+      assets ??= await loadAssets((f) => hud.loading(f * 0.55, title, note))
+      if (gone) return
+      hud.loading(0.58, title, note)
+      await breathe()
+      tools = {
+        renderer,
+        post,
+        assets,
+        hud,
+        sound,
+        input,
+        settings,
+        free,
+        map,
+        mission: keep ?? makeMission(settings.difficulty, craft, free, story),
+      }
+      const weather = free ? settings.weather : craft === 'drone' ? 'day' : story.jet.weather
+      const make = craft === 'drone' ? makePatrol : makeSortie
+      flight = await make(tools, weather, (f) => hud.loading(0.58 + f * 0.3, title, note))
+      refresh()
+      hud.loading(0.92, title, note)
+      await breathe()
+      // Compile every shader now, so the first seconds are smooth.
+      flight.update(0)
+      await breathe()
+      flight.update(1 / 60)
+      hud.loading(1, title, note)
+    } catch (e) {
+      console.error(e)
+      state = 'menu'
+      if (e instanceof Offline)
+        hud.loading(-1, 'The download stopped', 'Check the internet connection, then reload the page.')
+      else
+        hud.loading(
+          -1,
+          'The game could not start',
+          'Close other heavy apps and reload the page. Your settings are kept.',
+        )
+      return
+    }
+    hud.show(craft)
+    sound.pause(false)
+    state = 'play'
+    ending = 0
+    before = performance.now()
+    input.start(() => pause())
+    if (bench) Object.assign(window, { bench: { flight, tools, hud, input, step, craft, renderer } })
+  }
+  function pause() {
+    if (state !== 'play') return
+    state = 'pause'
+    input.stop()
+    sound.pause(true)
+    hud.pause(true)
+  }
+  function resume() {
+    if (state !== 'pause') return
+    state = 'play'
+    hud.pause(false)
+    sound.pause(false)
+    before = performance.now()
+    input.start(() => pause())
+  }
+  function quit() {
+    state = 'menu'
+    input.stop()
+    sound.hush()
+    sound.pause(false)
+    sound.music('none')
+    sound.engine('none', 0, 0)
+    sound.ambience('none')
+    hud.pause(false)
+    hud.result(null)
+    flight?.dispose()
+    flight = null
+    renderer.setRenderTarget(null)
+    renderer.clear()
+    hud.show('title')
+  }
+  const first = (s: Settings) => (s.mode === 'free' ? s.craft : stories[s.story].flights[0].craft)
+  const begin = (s: Settings) => {
+    sound.start()
+    sound.hush()
+    volumes(s)
+    last = structuredClone(s)
+    void load(first(last), last, null)
+  }
+  hud.on = {
+    start: begin,
+    settings: (s) => {
+      volumes(s)
+      if (s.quality === chosen) return
+      chosen = s.quality
+      tired = false
+      if (state !== 'loading') refresh()
+    },
+    resume,
+    retry: () => {
+      // A failed strike flight restarts from the strike, not from the beginning.
+      const jet =
+        tools &&
+        !tools.free &&
+        !tools.mission.drone() &&
+        tools.mission.state.stage !== 'won' &&
+        tools.mission.state.reason !== 'civilians'
+      sound.hush()
+      void load(jet ? 'jet' : first(last), last, null)
+    },
+    quit,
+    press: () => sound.cue('click', 0.5),
+  }
+  sound.onSpeak = (line, seconds) => hud.caption(line, seconds)
+
+  const events = new AbortController()
+  window.addEventListener('resize', resize, { signal: events.signal })
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (e.code === 'Escape' || e.code === 'KeyP') {
+        if (state === 'play') pause()
+        else if (state === 'pause' && e.code === 'KeyP') resume()
+      }
+    },
+    { signal: events.signal },
+  )
+  document.addEventListener('visibilitychange', () => document.hidden && pause(), { signal: events.signal })
+
+  // ---- results, and the best rating of each operation
+  const KEY = 'obscura-layman:strike-best'
+  let best: Partial<Record<StoryId, string>> = {}
+  try {
+    const kept: unknown = JSON.parse(localStorage.getItem(KEY) ?? '{}')
+    if (kept && typeof kept === 'object')
+      for (const id of Object.keys(stories) as StoryId[])
+        if (/^[SABC]$/.test((kept as Record<string, string>)[id]))
+          best[id] = (kept as Record<string, string>)[id]
+  } catch {
+    // Private windows may refuse storage; ratings then last for the visit.
+  }
+  hud.best(best)
+  function report({ mission, free }: Tools) {
+    const r = mission.result()
+    const { id, ending } = mission.story
+    hud.result({
+      ...r,
+      ...(r.won && r.rating !== 'C' && !r.civilianDead ? { title: ending.title, summary: ending.text } : {}),
+    })
+    // Only a whole operation counts, not a strike flown again on its own.
+    const whole = mission.full || stories[id].flights.length === 1
+    if (free || !r.won || !whole || (best[id] && 'SABC'.indexOf(best[id]!) <= 'SABC'.indexOf(r.rating))) return
+    best = { ...best, [id]: r.rating }
+    hud.best(best)
+    try {
+      localStorage.setItem(KEY, JSON.stringify(best))
+    } catch {
+      // As above.
+    }
+  }
+
+  let frames = 0
+  function step(dt: number) {
+    if (!flight || !tools) return
+    renderer.info.reset()
+    // Weak computers redraw the shadows every third frame.
+    renderer.shadowMap.autoUpdate = post.quality !== 'low' || ++frames % 3 === 0
+    flight.update(dt)
+    input.endFrame()
+    if (flight.done === 'handover') {
+      flight.done = null
+      state = 'loading'
+      const mission = tools.mission
+      void (async () => {
+        input.stop()
+        await Promise.race([
+          sound
+            .say(lines.intel)
+            .then(() => sound.say(lines.reactorIntel))
+            .then(() => sound.say(lines.handover)),
+          new Promise((r) => setTimeout(r, bench ? 0 : 26000)),
+        ])
+        await load('jet', last, mission)
+      })()
+      hud.show('loading')
+      hud.loading(0, 'Port Amara is safe', 'The search team is going through the documents')
+    } else if (flight.done === 'over') {
+      ending += dt
+      if (ending > 4.5) {
+        flight.done = null
+        state = 'result'
+        input.stop()
+        sound.music('none')
+        sound.engine('none', 0, 0)
+        sound.cue(tools.mission.state.stage === 'won' ? 'win' : 'fail')
+        report(tools)
+      }
+    }
+  }
+
+  let before = performance.now()
+  let frame = 0
+  function loop(now: number) {
+    if (gone) return
+    frame = requestAnimationFrame(loop)
+    if (state !== 'play' || bench) return
+    const ms = now - before
+    before = now
+    pace(ms)
+    step(Math.min(0.05, ms / 1000))
+  }
+  frame = requestAnimationFrame(loop)
+
+  hud.controls([
+    {
+      group: 'Drone, Warden 3',
+      items: [
+        ['Mouse', 'Move the camera'],
+        ['Wheel', 'Zoom'],
+        ['R or right click', 'Track what is under the reticle'],
+        ['V', 'Colour, infrared, night'],
+        ['W A S D', 'Move the drone'],
+        ['E', 'Confirm identity'],
+        ['C', 'Call the harbour patrol'],
+        ['1 2 3', 'Choose a weapon'],
+        ['Click', 'Fire'],
+        ['T', 'Next moving target'],
+      ],
+    },
+    {
+      group: 'Jet, Tern 21',
+      items: [
+        ['Mouse', 'Point where to fly'],
+        ['A D and arrows', 'Fly by hand'],
+        ['W S', 'Throttle'],
+        ['Shift or E', 'Afterburner'],
+        ['1 2 3', 'Choose a weapon'],
+        ['Click', 'Fire'],
+        ['R', 'Next target'],
+        ['F', 'Flares'],
+        ['J', 'Jammer'],
+        ['C', 'Cockpit or outside view'],
+        ['B', 'Look back'],
+      ],
+    },
+    { group: 'Both', items: [['Esc or P', 'Pause']] },
+  ])
+  refresh()
+  hud.show('title')
+  // Download while the player reads the menu.
+  void warm([...files, ...voiceFiles], () => !gone && state === 'menu')
+  if (bench) Object.assign(window, { ready: true, begin, load, hud, over: () => state })
+  return {
+    dispose() {
+      gone = true
+      cancelAnimationFrame(frame)
+      events.abort()
+      flight?.dispose()
+      input.dispose()
+      hud.dispose()
+      sound.dispose()
+      post.dispose()
+      renderer.dispose()
+      canvas.remove()
+    },
+  }
+}

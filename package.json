@@ -18,16 +18,16 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build && node --import tsx scripts/recordings.mjs",
+    "build": "tsc --noEmit && vite build && vite build -c vite.strike.config.ts && node --import tsx scripts/recordings.mjs",
     "preview": "vite preview",
     "test": "node --import tsx --test tests/*.test.mjs",
-    "test:browser": "node --test --test-skip-pattern=\"small screens\" --test-concurrency=1 tests/browser.mjs tests/navigation.mjs tests/graph-path.mjs tests/workspace.mjs tests/imagery.mjs tests/range.mjs",
+    "test:browser": "node --test --test-skip-pattern=\"small screens\" --test-concurrency=1 tests/browser.mjs tests/navigation.mjs tests/graph-path.mjs tests/workspace.mjs tests/game-link.mjs tests/imagery.mjs tests/range.mjs",
     "render": "node --import tsx work/video/render.mjs && node --import tsx work/video/compare.mjs && node work/video/drill.mjs",
     "test:package": "node tests/package.mjs",
     "verify:media": "node --import tsx scripts/verify-recordings.mjs",
     "package": "npm run build && npm run verify:media && node scripts/package.mjs",
-    "format": "prettier --write src scripts tests work/video/*.mjs work/video/*.ts work/shots.mjs vite.config.ts",
-    "format:check": "prettier --check src scripts tests work/video/*.mjs work/video/*.ts work/shots.mjs vite.config.ts"
+    "format": "prettier --write src scripts tests work/video/*.mjs work/video/*.ts work/shots.mjs vite.config.ts vite.strike.config.ts",
+    "format:check": "prettier --check src scripts tests work/video/*.mjs work/video/*.ts work/shots.mjs vite.config.ts vite.strike.config.ts"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.2",
