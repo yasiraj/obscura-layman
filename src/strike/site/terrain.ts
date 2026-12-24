@@ -28,7 +28,8 @@ export function noise(x: number, z: number) {
     s = ((i + 1) & 255) + (((j + 1) & 255) << 8)
   return (table[p] * (1 - a) + table[q] * a) * (1 - b) + (table[r] * (1 - a) + table[s] * a) * b
 }
-const fbm = (x: number, z: number, n: number) => {
+/** Layered noise */
+export const fbm = (x: number, z: number, n: number) => {
   let v = 0,
     g = 0.5
   for (let i = 0; i < n; i++) {
@@ -38,7 +39,8 @@ const fbm = (x: number, z: number, n: number) => {
   }
   return v
 }
-const ridge = (x: number, z: number) => {
+/** Layered noise with sharp crests */
+export const ridge = (x: number, z: number) => {
   let v = 0,
     g = 0.55
   for (let i = 0; i < 5; i++) {
@@ -314,37 +316,35 @@ iblIrradiance+=getIBLIrradiance(geometryNormal);
 if(material.roughness>.8)radiance+=iblIrradiance*RECIPROCAL_PI;else radiance+=getIBLRadiance(geometryViewDir,geometryNormal,material.roughness);
 #endif`
 
+/** The seven ground textures as shader inputs. They are freed together with the material. */
+export function soilTextures(assets: Assets, m: T.Material) {
+  // Clones share the uploaded image; full anisotropy nearly doubles the cost of soil.
+  const use = (name: string, anisotropy = 4) => {
+    const value = assets.material[name].clone()
+    value.anisotropy = anisotropy
+    m.addEventListener('dispose', () => value.dispose())
+    return { value }
+  }
+  return {
+    grassC: use('aerial_grass_rock_col', 8),
+    grassN: use('aerial_grass_rock_nor'),
+    rockC: use('aerial_rocks_02_col'),
+    rockN: use('aerial_rocks_02_nor'),
+    sandC: use('coast_sand_01_col'),
+    tarC: use('asphalt_02_col'),
+    slabC: use('concrete_floor_worn_001_col'),
+  }
+}
+
 /** Splat of grass, rock, sand, gravel and asphalt, chosen by slope, height and the painted mask. */
 function landMaterial(assets: Assets, mask: T.Texture, works: T.Texture, rain: { value: number }) {
   const m = new T.MeshStandardMaterial({ roughness: 1 })
-  // Clones share the uploaded image; full anisotropy nearly doubles the cost of soil.
-  const t = Object.fromEntries(
-    [
-      'aerial_grass_rock_col',
-      'aerial_grass_rock_nor',
-      'aerial_rocks_02_col',
-      'aerial_rocks_02_nor',
-      'coast_sand_01_col',
-      'asphalt_02_col',
-      'concrete_floor_worn_001_col',
-    ].map((n) => {
-      const c = assets.material[n].clone()
-      c.anisotropy = n === 'aerial_grass_rock_col' ? 8 : 4
-      return [n, c]
-    }),
-  )
-  m.addEventListener('dispose', () => Object.values(t).forEach((c) => c.dispose()))
+  const soils = soilTextures(assets, m)
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, {
-      grassC: { value: t.aerial_grass_rock_col },
-      grassN: { value: t.aerial_grass_rock_nor },
-      rockC: { value: t.aerial_rocks_02_col },
-      rockN: { value: t.aerial_rocks_02_nor },
-      sandC: { value: t.coast_sand_01_col },
-      tarC: { value: t.asphalt_02_col },
+      ...soils,
       mask: { value: mask },
       works: { value: works },
-      slabC: { value: t.concrete_floor_worn_001_col },
       rain,
     })
     s.vertexShader = s.vertexShader

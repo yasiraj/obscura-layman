@@ -1,5 +1,5 @@
 /** Tarn Valley's ground: one height function, static tiles of several sizes, and a fast lookup that matches them. No DOM here, so Node can test it. */
-import { noise } from '../site/terrain'
+import { fbm, noise } from '../site/terrain'
 import { clamp, lerp, smooth } from '../util'
 
 export const COAST = 12500
@@ -9,18 +9,6 @@ export const DECK = 36
 export const RAIL = 520
 const REACH = 16384 // half side of the drawn world
 
-const fbm = (x: number, z: number, n: number) => {
-  let v = 0,
-    g = 0.5
-  for (let i = 0; i < n; i++) {
-    v += noise(x, z) * g
-    g *= 0.5
-    const u = x * 1.72 + z * 1.05 + 17.3
-    z = z * 1.72 - x * 1.05 + 9.1
-    x = u
-  }
-  return v
-}
 /** Ridged noise whose valleys stay smooth, 0..1 */
 const ridge = (x: number, z: number, n: number) => {
   let v = 0,

@@ -4,7 +4,7 @@ import { Kit, box, loft, oval, pipe, plate, rod, steps, turned, type Look } from
 import type { Style } from './rig'
 import { Sheet, type P3 } from './sheet'
 
-export const gunPoints = {
+const gunPoints = {
   trunnion: [0, 1.2, 0] as P3,
   muzzles: [
     [-0.17, 0.05, -2.62],

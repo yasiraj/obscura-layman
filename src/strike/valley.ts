@@ -1,8 +1,8 @@
 /** Tarn Valley: an invented mountain valley behind a river canyon, with a hidden drone works. No real place is depicted. */
 import * as T from 'three'
-import type { Context, Mover, Site, Target } from './contract'
-import { SLOTS, Shape, pieceMaterial } from './site/shape'
-import { clamp } from './util'
+import type { Context, Mover, Site } from './contract'
+import { Shape } from './site/shape'
+import { makeClocks, standing, wallLooks, wallMaps } from './site/works'
 import { growth } from './valley/growth'
 import { FLOOR } from './valley/land'
 import { valleyPlan } from './valley/plan'
@@ -32,48 +32,9 @@ export function makeValley(ctx: Context): Site {
   root.add(plants.root)
 
   // ---- buildings: three meshes made of loose pieces
-  const clocks = { value: Array.from({ length: SLOTS }, () => new T.Vector4(-1, -1, -1, 0)) }
-  const use = (name: string, metres: number) => {
-    const t = assets.material[name].clone()
-    t.repeat.setScalar(1 / metres)
-    return t
-  }
-  const cloth = [
-    use('concrete_wall_008_col', 9),
-    use('concrete_wall_008_nor', 9),
-    use('corrugated_iron_02_col', 4),
-    use('corrugated_iron_02_nor', 4),
-  ]
-  const stain = assets.material.grey_plaster_col
-  const looks = [
-    pieceMaterial(
-      'stone',
-      { map: cloth[0], normalMap: cloth[1], roughness: 0.92 },
-      clocks,
-      shared.lamps,
-      shared.rain,
-      stain,
-      FLOOR,
-    ),
-    pieceMaterial(
-      'clad',
-      { map: cloth[2], normalMap: cloth[3], roughness: 0.55, metalness: 0.15 },
-      clocks,
-      shared.lamps,
-      shared.rain,
-      stain,
-      FLOOR,
-    ),
-    pieceMaterial(
-      'steel',
-      { roughness: 0.48, metalness: 0.2 },
-      clocks,
-      shared.lamps,
-      shared.rain,
-      stain,
-      FLOOR,
-    ),
-  ]
+  const clocks = makeClocks()
+  const cloth = wallMaps(assets)
+  const looks = wallLooks(cloth, clocks, shared.lamps, shared.rain, assets.material.grey_plaster_col, FLOOR)
   const disposables: { dispose(): void }[] = [soil, maps.ways, maps.life, plants, water, ground, ...cloth]
   ;[kit.stone, kit.clad, kit.steel, rim].forEach((s, n) => {
     const g = s.geometry(),
@@ -88,36 +49,7 @@ export function makeValley(ctx: Context): Site {
   })
   for (const l of looks) disposables.push(l.m, l.depth)
 
-  const targets = spots.map((s, i) => {
-    const c = clocks.value[i + 1]
-    let amount = 0
-    const t: Target & { step(dt: number): void } = {
-      id: s.id,
-      name: s.name,
-      kind: s.kind,
-      side: s.side,
-      heading: 0,
-      hp: s.hp,
-      maxHp: s.hp,
-      position: new T.Vector3(s.x, s.y + s.half[1], s.z),
-      half: new T.Vector3(...s.half),
-      setDamage(v) {
-        amount = clamp(v)
-        // Repairing (a restarted mission) puts every piece back at once.
-        c.x = amount < 0.3 ? -1 : Math.max(0, c.x)
-        c.y = amount < 0.6 ? -1 : Math.max(0, c.y)
-        c.z = amount < 1 ? -1 : Math.max(0, c.z)
-        if (amount === 0) c.w = 0
-      },
-      step(dt) {
-        if (c.x >= 0) c.x += dt
-        if (c.y >= 0) c.y += dt
-        if (c.z >= 0) c.z += dt
-        c.w += (amount - c.w) * Math.min(1, dt * 1.6)
-      },
-    }
-    return t
-  })
+  const targets = spots.map((s, i) => standing(s, clocks.value[i + 1]))
 
   const { rivalRoad, villageRoad } = plan.roads
   const movers: Mover[] = [

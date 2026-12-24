@@ -642,7 +642,7 @@ function carrier(L: number) {
   }
   return { sheet, k, parts, ids, paint, solid, E, R }
 }
-export const turretPoint = { at: [0, 1.62, 2.55] as P3, raise: 0.92, length: 5.1 }
+const turretPoint = { at: [0, 1.62, 2.55] as P3, raise: 0.92, length: 5.1 }
 
 export function launcher(): Style {
   const { sheet, k, parts, ids, solid, E, R } = carrier(9.6)

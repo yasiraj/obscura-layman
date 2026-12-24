@@ -1052,7 +1052,7 @@ export function freighter(): Style {
 }
 
 /** Rival corvette, 84 m: slab-sided, enclosed mast, one gun forward and a close-in mount aft. */
-export const corvetteGun = { at: [0, 6.0, -24.5] as P3, muzzle: [0, 1.55, -5.6] as P3 }
+const corvetteGun = { at: [0, 6.0, -24.5] as P3, muzzle: [0, 1.55, -5.6] as P3 }
 export function corvette(): Style {
   const L = 84,
     S = 2040 / (L + 6)

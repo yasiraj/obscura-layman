@@ -8,9 +8,6 @@ import { Rig, type Style } from './craft/rig'
 import { car, paints, scooter } from './craft/road'
 import { corvette, ferry, freighter, skiff } from './craft/ships'
 export { fighterPoints } from './craft/jets'
-export { gunPoints } from './craft/gun'
-export { turretPoint } from './craft/heavy'
-export { corvetteGun } from './craft/ships'
 
 type Entry = { key: string; make: () => Style; tint?: string }
 const cars = ['sedan', 'hatch', 'suv']

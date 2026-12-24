@@ -330,8 +330,7 @@ time {
 .side-tabs,
 .obj-tabs,
 .feed-title,
-.base-row,
-.header-actions {
+.base-row {
   display: flex;
   align-items: center;
 }

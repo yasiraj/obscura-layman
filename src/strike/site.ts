@@ -1,11 +1,12 @@
 /** Korvane: an unfinished, unfuelled works on an invented island. No real place or plant is depicted. */
 import * as T from 'three'
-import type { Context, Site, Target } from './contract'
+import type { Context, Site } from './contract'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { buildPlant, type Spot } from './site/plant'
-import { SLOTS, Shape, pieceMaterial } from './site/shape'
+import { Shape } from './site/shape'
 import { CELLS, EXTENT, LAND, PLATEAU, makeTerrain, noise, type Pad } from './site/terrain'
-import { clamp, lerp, random, smooth } from './util'
+import { makeClocks, standing, wallLooks, wallMaps } from './site/works'
+import { lerp, random, smooth } from './util'
 
 export type { Site } from './contract'
 
@@ -301,34 +302,10 @@ export function makeSite(ctx: Context): Site {
   )
 
   // ---- the three building meshes
-  const clocks = { value: Array.from({ length: SLOTS }, () => new T.Vector4(-1, -1, -1, 0)) }
-  const lamps = sky.state.lamps
-  const use = (name: string, metres: number) => {
-    const t = assets.material[name].clone()
-    t.repeat.setScalar(1 / metres)
-    return t
-  }
-  const maps = [
-    use('concrete_wall_008_col', 9),
-    use('concrete_wall_008_nor', 9),
-    use('corrugated_iron_02_col', 4),
-    use('corrugated_iron_02_nor', 4),
-  ]
-  const wet = { value: 0 },
-    stain = assets.material.grey_plaster_col
-  const looks = [
-    pieceMaterial('stone', { map: maps[0], normalMap: maps[1], roughness: 0.92 }, clocks, lamps, wet, stain, P),
-    pieceMaterial(
-      'clad',
-      { map: maps[2], normalMap: maps[3], roughness: 0.55, metalness: 0.15 },
-      clocks,
-      lamps,
-      wet,
-      stain,
-      P,
-    ),
-    pieceMaterial('steel', { roughness: 0.48, metalness: 0.2 }, clocks, lamps, wet, stain, P),
-  ]
+  const clocks = makeClocks()
+  const maps = wallMaps(assets)
+  const wet = { value: 0 }
+  const looks = wallLooks(maps, clocks, sky.state.lamps, wet, assets.material.grey_plaster_col, P)
   const disposables: { dispose(): void }[] = [land.geometry, land.mask, land.works, land.material, ...maps]
   const keep = <X extends { dispose(): void }>(x: X) => (disposables.push(x), x)
   ;[kit.stone, kit.clad, kit.steel].forEach((s, i) => {
@@ -703,40 +680,7 @@ vec3 objectNormal=normal;objectNormal.xz=yaw*objectNormal.xz;`,
     })
   }
 
-  const targets: Target[] = list.map((s, i) => {
-    const c = clocks.value[i + 1]
-    let amount = 0
-    const t: Target & { step(dt: number): void } = {
-      id: s.id,
-      name: s.name,
-      kind: s.kind,
-      side: 'rival',
-      heading: 0,
-      hp: s.hp,
-      maxHp: s.hp,
-      position: new T.Vector3(s.x, s.y + s.half[1], s.z),
-      half: new T.Vector3(...s.half),
-      setDamage(v) {
-        amount = clamp(v)
-        // Repairing (a restarted mission) puts every piece back at once.
-        if (amount < 0.3) c.x = -1
-        else if (c.x < 0) c.x = 0
-        if (amount < 0.6) c.y = -1
-        else if (c.y < 0) c.y = 0
-        if (amount < 1) c.z = -1
-        else if (c.z < 0) c.z = 0
-        if (amount === 0) c.w = 0
-      },
-      step(dt) {
-        if (c.x >= 0) c.x += dt
-        if (c.y >= 0) c.y += dt
-        if (c.z >= 0) c.z += dt
-        c.w += (amount - c.w) * Math.min(1, dt * 1.6)
-      },
-    }
-    return t
-  })
-  const steps = targets as (Target & { step(dt: number): void })[]
+  const targets = list.map((s, i) => standing({ ...s, side: 'rival' }, clocks.value[i + 1]))
 
   function height(x: number, z: number) {
     let y = land.height(x, z)
@@ -773,7 +717,7 @@ vec3 objectNormal=normal;objectNormal.xz=yaw*objectNormal.xz;`,
         mesh.visible = top > 0 && eye.y - top < reach + 25
       }
       wet.value = land.rain.value = sky.state.preset.rain
-      for (const t of steps) t.step(dt)
+      for (const t of targets) t.step(dt)
       spin.value += dt * (0.75 + 0.35 * sky.state.preset.wind)
     },
     dispose() {

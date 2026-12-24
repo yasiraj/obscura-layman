@@ -1,7 +1,7 @@
 /** How the valley's ground looks: tiles merged into a few meshes, a painted map of roads and fields, and the rock, meadow, scree and snow shader. */
 import * as T from 'three'
 import type { Assets } from '../assets'
-import { SKYLIGHT, noise } from '../site/terrain'
+import { SKYLIGHT, noise, soilTextures } from '../site/terrain'
 import { canvasTexture, clamp, random, smooth } from '../util'
 import { COAST, RAIL, halfWidth, river, type makeLand } from './land'
 import { PLACES, RUNWAY, SPAN, type Pad, type valleyPlan } from './plan'
@@ -309,32 +309,11 @@ export function paintings(plan: Plan, pools: [x: number, z: number, r: number, s
 export type Shared = { rain: { value: number }; lamps: { value: number }; seconds: { value: number } }
 export function groundMaterial(assets: Assets, maps: { ways: T.Texture; life: T.Texture }, shared: Shared) {
   const m = new T.MeshStandardMaterial({ roughness: 1 })
-  const t = Object.fromEntries(
-    [
-      'aerial_grass_rock_col',
-      'aerial_grass_rock_nor',
-      'aerial_rocks_02_col',
-      'aerial_rocks_02_nor',
-      'coast_sand_01_col',
-      'asphalt_02_col',
-      'concrete_floor_worn_001_col',
-    ].map((n) => {
-      const c = assets.material[n].clone()
-      c.anisotropy = n === 'aerial_grass_rock_col' ? 8 : 4
-      return [n, c]
-    }),
-  )
-  m.addEventListener('dispose', () => Object.values(t).forEach((c) => c.dispose()))
+  const soils = soilTextures(assets, m)
   m.customProgramCacheKey = () => 'tarn-ground'
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, shared, {
-      grassC: { value: t.aerial_grass_rock_col },
-      grassN: { value: t.aerial_grass_rock_nor },
-      rockC: { value: t.aerial_rocks_02_col },
-      rockN: { value: t.aerial_rocks_02_nor },
-      sandC: { value: t.coast_sand_01_col },
-      tarC: { value: t.asphalt_02_col },
-      slabC: { value: t.concrete_floor_worn_001_col },
+      ...soils,
       ways: { value: maps.ways },
       life: { value: maps.life },
     })
