@@ -1,7 +1,8 @@
 /** Sable Strait: an invented sea strait with a launch platform, boat pens and a fishing village. No real place is depicted. */
 import * as T from 'three'
 import type { Context, Site, Target } from './contract'
-import { SLOTS, Shape, pieceMaterial } from './site/shape'
+import { Shape, pieceMaterial } from './site/shape'
+import { makeClocks, standing, wallMaps } from './site/works'
 import { makeBuilder, type Site as Place } from './strait/build'
 import { bake, lamplight, makeGlow, type Lamp } from './strait/glow'
 import { makeLand } from './strait/land'
@@ -168,19 +169,9 @@ export function makeStrait(ctx: Context): Site {
   const dark = { value: volumes.map(() => 0) }
   const light = lamplight(volumes, dark)
 
-  const clocks = { value: Array.from({ length: SLOTS }, () => new T.Vector4(-1, -1, -1, 0)) }
+  const clocks = makeClocks()
   const lampLevel = sky.state.lamps
-  const use = (name: string, metres: number) => {
-    const t = assets.material[name].clone()
-    t.repeat.setScalar(1 / metres)
-    return t
-  }
-  const maps = [
-    use('concrete_wall_008_col', 9),
-    use('concrete_wall_008_nor', 9),
-    use('corrugated_iron_02_col', 4),
-    use('corrugated_iron_02_nor', 4),
-  ]
+  const maps = wallMaps(assets)
   const wet = { value: 0 },
     stain = assets.material.grey_plaster_col
   const trash: { dispose(): void }[] = [...maps, ...volumes.map((v) => v.map)]
@@ -240,47 +231,19 @@ if(lamps>0.)totalEmissiveRadiance+=diffuseColor.rgb*(1.-glass)*lamplight(vSpot,i
   )
   root.add(glow.root)
 
-  type Live = Target & { step(dt: number): void }
-  const targets: Live[] = list.map((s) => {
+  const targets = list.map((s) => {
     const c = clocks.value[s.slot]
-    let amount = 0
-    return {
-      id: s.id,
-      name: s.name,
-      kind: s.kind,
-      side: s.side,
-      heading: 0,
-      hp: s.hp,
-      maxHp: s.hp,
-      position: new T.Vector3(s.x, s.y + s.half[1], s.z),
-      half: new T.Vector3(...s.half),
-      setDamage(v) {
-        amount = clamp(v)
-        // Repairing (a restarted mission) puts every piece back at once.
-        if (amount < 0.3) c.x = -1
-        else if (c.x < 0) c.x = 0
-        if (amount < 0.6) c.y = -1
-        else if (c.y < 0) c.y = 0
-        if (amount < 1) c.z = -1
-        else if (c.z < 0) c.z = 0
-        if (amount === 0) c.w = 0
-      },
-      step(dt) {
-        if (c.x >= 0) c.x += dt
-        if (c.y >= 0) c.y += dt
-        if (c.z >= 0) c.z += dt
-        c.w += (amount - c.w) * Math.min(1, dt * 1.6)
-        // Power fails for good at full damage, and flickers before that.
-        const out =
-          c.z >= 0
-            ? clamp(c.z * 2.5)
-            : amount > 0.55 && Math.sin(c.y * 31) * Math.sin(c.y * 7.3) > 0.55
-              ? 0.8
-              : amount * 0.35
-        glow.down[s.slot] = out
-        dark.value[s.slot - 1] = out
-      },
-    }
+    return standing(s, c, (amount) => {
+      // Power fails for good at full damage, and flickers before that.
+      const out =
+        c.z >= 0
+          ? clamp(c.z * 2.5)
+          : amount > 0.55 && Math.sin(c.y * 31) * Math.sin(c.y * 7.3) > 0.55
+            ? 0.8
+            : amount * 0.35
+      glow.down[s.slot] = out
+      dark.value[s.slot - 1] = out
+    })
   })
 
   const size = new T.Vector2()

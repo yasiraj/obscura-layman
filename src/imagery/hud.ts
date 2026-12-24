@@ -9,8 +9,6 @@ export function labelAngle(v: number) {
 export const passName = (pass: number) => 'HELIOS ' + String(((pass + 606) % 24) + 1).padStart(2, '0')
 export const sensorName = (opt: Optics) =>
   opt.sensor === 'color' ? 'COLOR' : opt.sensor === 'mono' ? 'MONO' : 'WHITE HOT'
-export const viewName = (opt: Optics) =>
-  opt.mode === 'orbital' ? 'Orbital' : opt.mode === 'drone' ? 'Drone' : 'External'
 export const scaleText = (metres: number) =>
   metres >= 1000
     ? (metres / 1000).toFixed(metres >= 10000 ? 0 : 1) + ' km'

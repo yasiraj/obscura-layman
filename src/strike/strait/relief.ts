@@ -1,6 +1,6 @@
 /** Sable Strait: invented islands, cliffs and sea stacks. Pure numbers, so it can also be checked without a browser. */
 import * as T from 'three'
-import { noise } from '../site/terrain'
+import { fbm, noise, ridge } from '../site/terrain'
 import { clamp, lerp, smooth } from '../util'
 
 export const STEP = 7,
@@ -12,28 +12,6 @@ export const STEP = 7,
 export const EXTENT = 19000
 const SHORE = 1900
 export type Pad = { x: number; z: number; r: number; y: number }
-
-const fbm = (x: number, z: number, n: number) => {
-  let v = 0,
-    g = 0.5
-  for (let i = 0; i < n; i++) {
-    v += noise(x, z) * g
-    g *= 0.5
-    ;[x, z] = [x * 1.72 + z * 1.05 + 17.3, z * 1.72 - x * 1.05 + 9.1]
-  }
-  return v
-}
-const ridge = (x: number, z: number) => {
-  let v = 0,
-    g = 0.55
-  for (let i = 0; i < 5; i++) {
-    const n = 1 - Math.abs(noise(x, z) * 2 - 1)
-    v += n * n * g
-    g *= 0.46
-    ;[x, z] = [x * 1.7 + z * 1.1 + 31.7, z * 1.7 - x * 1.1 + 5.3]
-  }
-  return v
-}
 
 /** centre x, z, radius x, z, height of the peaks, height of the cliffs */
 const ISLES: [number, number, number, number, number, number][] = [

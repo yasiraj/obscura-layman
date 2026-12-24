@@ -1,23 +1,13 @@
 import { nativeMessage, onMac } from './mac'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode, ButtonHTMLAttributes, CSSProperties } from 'react'
-import {
-  X,
-  ChevronDown,
-  ChevronRight,
-  Search,
-  Maximize2,
-  Check,
-  MapPin,
-  ArrowUpRight,
-  FileText,
-} from 'lucide-react'
+import { X, ChevronDown, ChevronRight, Search, Maximize2, Check, FileText } from 'lucide-react'
 import { useMission } from './mission'
 import { kinds } from './catalog'
 import type { Entity } from './model'
 import ship from './assets/meridian.jpg'
 import registry from './assets/registry.jpg'
-import { day, clock } from './geo'
+import { clock } from './geo'
 
 export function Button({
   label,
@@ -348,15 +338,4 @@ export async function saveFile(name: string, data: string, type = 'application/j
 }
 export function MarkerCheck({ ok }: { ok: boolean }) {
   return ok ? <Check size={15} /> : <span style={{ width: 15 }} />
-}
-export function SmallAction({ entity }: { entity: Entity }) {
-  const m = useMission()
-  return (
-    <Button label={entity.point ? 'Locate on map' : 'Show relationships'} onClick={() => m.locate(entity.id)}>
-      {entity.point ? <MapPin /> : <ArrowUpRight />}
-    </Button>
-  )
-}
-export function ExerciseFooter() {
-  return <div className="footnote">Asteria · {day} · Simulation data</div>
 }

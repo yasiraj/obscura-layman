@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   CirclePlay,
   ArrowRight,
@@ -80,6 +80,38 @@ function lastEvent(s: ExerciseFrame, i: number) {
   const key = trainingPhases[i].done
   return s.log.find((item) => item.label === key)
 }
+function Modal({
+  className,
+  label,
+  close,
+  children,
+}: {
+  className: string
+  label: string
+  close: () => void
+  children: ReactNode
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const d = dialog.current!
+    d.showModal()
+    return () => d.close()
+  }, [])
+  return (
+    <dialog
+      ref={dialog}
+      className={className}
+      aria-label={label}
+      onCancel={(e) => {
+        e.preventDefault()
+        close()
+      }}
+      onKeyDown={(e) => e.stopPropagation()}
+    >
+      {children}
+    </dialog>
+  )
+}
 function RunList({
   results,
   reviewing,
@@ -91,23 +123,8 @@ function RunList({
   review: (r: Result) => void
   close: () => void
 }) {
-  const dialog = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
-    const d = dialog.current!
-    d.showModal()
-    return () => d.close()
-  }, [])
   return (
-    <dialog
-      ref={dialog}
-      className="dialog rg-review"
-      aria-label="Saved assessments"
-      onCancel={(e) => {
-        e.preventDefault()
-        close()
-      }}
-      onKeyDown={(e) => e.stopPropagation()}
-    >
+    <Modal className="dialog rg-review" label="Saved assessments" close={close}>
       <div className="dialog-heading">
         <h2>Saved assessments</h2>
         <Button label="Close assessments" onClick={close}>
@@ -142,29 +159,14 @@ function RunList({
           </article>
         ))}
       </div>
-    </dialog>
+    </Modal>
   )
 }
 
 function Example({ close, tryIt }: { close: () => void; tryIt: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null)
   const [missing, setMissing] = useState(false)
-  useEffect(() => {
-    const d = dialog.current!
-    d.showModal()
-    return () => d.close()
-  }, [])
   return (
-    <dialog
-      ref={dialog}
-      aria-label="Example range drill"
-      className="im-archive"
-      onCancel={(e) => {
-        e.preventDefault()
-        close()
-      }}
-      onKeyDown={(e) => e.stopPropagation()}
-    >
+    <Modal className="im-archive" label="Example range drill" close={close}>
       <header>
         <CirclePlay />
         <strong>Example drill</strong>
@@ -204,7 +206,7 @@ function Example({ close, tryIt }: { close: () => void; tryIt: () => void }) {
           Try this marker
         </button>
       </footer>
-    </dialog>
+    </Modal>
   )
 }
 
