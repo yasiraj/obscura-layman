@@ -1786,8 +1786,10 @@ export function makeHud(host: HTMLElement): Hud {
         guard()
         startButton.focus({ preventScroll: true })
       }
-      // Nothing from the previous flight may linger
-      else hud.caption(null)
+      // Speech goes on through the loading screen, so its caption moves along instead of vanishing.
+      if (next === 'title') hud.caption(null)
+      if (next === 'loading') loadScreen.append(caption)
+      else bottom.prepend(caption)
       for (const x of [...toasts, ...kills]) {
         x.left = 0
         x.el.hidden = true

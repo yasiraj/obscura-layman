@@ -404,6 +404,13 @@
   font-size: 1.14em;
   text-wrap: balance;
 }
+.strike-hud .load > .caption {
+  position: absolute;
+  inset: auto 0 2.4em;
+  width: fit-content;
+  max-width: 40em;
+  margin: 0 auto;
+}
 .strike-hud .caption .who {
   font-size: 0.84em;
   font-weight: 650;

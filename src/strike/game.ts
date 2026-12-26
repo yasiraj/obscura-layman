@@ -134,6 +134,11 @@ export function startGame(host: HTMLElement) {
     hud.pause(false)
     hud.result(null)
     hud.show('loading')
+    // A restart from the pause menu comes here with the sound still frozen and the old engine running.
+    sound.hush()
+    hud.caption(null)
+    sound.engine('none', 0, 0)
+    sound.pause(false)
     const free = settings.mode === 'free'
     followUp = undefined
     const ticket = settings.mode === 'campaign' ? operationFor(settings.operation) : null

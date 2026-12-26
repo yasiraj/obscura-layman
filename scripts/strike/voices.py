@@ -24,9 +24,9 @@ VOICES = {
 SAY = {"Warden 3": "Warden three", "Tern 21": "Tern two one", "Tern 22": "Tern two two", "smoke, 21": "smoke, two one", "Veskaran": "Veskaaran"}
 # Trim silence, narrow to a radio band, compress, add slight drive, level, keep peaks safe.
 RADIO = (
-    "silenceremove=start_periods=1:start_threshold=-45dB,areverse,"
-    "silenceremove=start_periods=1:start_threshold=-45dB,areverse,"
-    "highpass=f=320:p=2,lowpass=f=3500:p=2,equalizer=f=1900:t=q:w=1:g=3,"
+    "silenceremove=start_periods=1:start_silence=0.03:start_threshold=-45dB,areverse,"
+    "silenceremove=start_periods=1:start_silence=0.03:start_threshold=-45dB,areverse,"
+    "afade=t=in:d=0.005,highpass=f=320:p=2,lowpass=f=3500:p=2,equalizer=f=1900:t=q:w=1:g=3,"
     "acompressor=threshold=-22dB:ratio=4:attack=4:release=90:makeup=3,"
     "asoftclip=type=tanh:param=1.2,loudnorm=I=-17:TP=-2:LRA=6,"
     "apad=pad_dur=0.06,aresample=24000"

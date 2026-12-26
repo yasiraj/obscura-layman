@@ -752,7 +752,9 @@ export function makeSynth(ctx: BaseAudioContext) {
   const speak = (words: AudioBuffer | null, seconds: number, t = ctx.currentTime, hiss = 0.05) => {
     const start = t + 0.02
     const end = start + 0.14 + seconds
-    const band = filter('bandpass', 1800, 0.7, bus.voice)
+    // Everything of one line passes this gate, so cutting it off also silences the squelch still to come.
+    const gate = gain(1, bus.voice)
+    const band = filter('bandpass', 1800, 0.7, gate)
     burst(white, start, 0.075, 0.42, band, 0.002)
     tone('square', 420, start, 0.02, 0.05, band, 250, 0.001)
     const bedGain = gain(0, band)
@@ -770,7 +772,7 @@ export function makeSynth(ctx: BaseAudioContext) {
     if (words) {
       s = ctx.createBufferSource()
       s.buffer = words
-      s.connect(gain(1.25, bus.voice))
+      s.connect(gain(1.25, gate))
       s.start(start + 0.1)
     }
     burst(white, end, 0.1, 0.5, band, 0.002)
@@ -783,8 +785,14 @@ export function makeSynth(ctx: BaseAudioContext) {
       g.setTargetAtTime(1, end + 0.05, 0.35)
     }
     const stop = () => {
-      static_.stop()
-      s?.stop()
+      const now = ctx.currentTime
+      gate.gain.setTargetAtTime(0, now, 0.012)
+      static_.stop(now + 0.08)
+      s?.stop(now + 0.08)
+      for (const g of [musicDuck.gain, effectsDuck.gain]) {
+        g.cancelScheduledValues(now)
+        g.setTargetAtTime(1, now, 0.35)
+      }
     }
     return { source: static_, stop }
   }
@@ -802,6 +810,9 @@ export type StrikeSound = Sound & {
   /** Drops queued and current speech; its promises resolve at once. */
   hush(): void
 }
+
+/** Warnings that cannot wait for the line being spoken. */
+const URGENT = new Set(['missile', 'pullUp'])
 
 export function makeSound(): StrikeSound {
   let ctx: AudioContext | null = null
@@ -827,7 +838,7 @@ export function makeSound(): StrikeSound {
     }
     return p
   }
-  type Job = { line: RadioLine; done: Promise<void>; finish(): void }
+  type Job = { line: RadioLine; done: Promise<void>; finish(): void; held?: boolean; again?: boolean }
   const queue: Job[] = []
   let current: Job | null = null
   let stopCurrent: (() => void) | null = null
@@ -868,7 +879,7 @@ export function makeSound(): StrikeSound {
       api.onSpeak?.(job.line, seconds)
       if (queue[0] && ctx) void load(queue[0].line.id)
       await wait(seconds + 0.35, speech)
-      job.finish()
+      if (!job.held) job.finish()
       if (current === job) current = null
     }
     void pump()
@@ -897,6 +908,8 @@ export function makeSound(): StrikeSound {
         timer = window.setInterval(book, 100)
         document.addEventListener('visibilitychange', book)
         document.addEventListener('visibilitychange', wake)
+        // Safari leaves the audio interrupted after a call or a sleep until the page asks again.
+        for (const e of ['pointerdown', 'keydown']) document.addEventListener(e, wake)
         dropBook = () => document.removeEventListener('visibilitychange', book)
       }
       wake()
@@ -914,6 +927,15 @@ export function makeSound(): StrikeSound {
       // Cockpit warnings go first; everything else keeps its order.
       if (line.who === 'Warning') queue.unshift(job)
       else queue.push(job)
+      // A missile will not wait for a briefing: break in, then say the interrupted line once more.
+      const cut = current
+      if (URGENT.has(line.id) && cut && cut.line.who !== 'Warning') {
+        if (!cut.again) queue.splice(1, 0, { ...cut, again: true })
+        cut.held = !cut.again
+        if (cut.again) cut.finish()
+        current = null
+        stopCurrent?.()
+      }
       void pump()
       return done
     },
@@ -949,7 +971,7 @@ export function makeSound(): StrikeSound {
       api.hush()
       clearInterval(timer)
       dropBook()
-      document.removeEventListener('visibilitychange', wake)
+      for (const e of ['visibilitychange', 'pointerdown', 'keydown']) document.removeEventListener(e, wake)
       void ctx?.close().catch(() => {})
       ctx = synth = null
       cache.clear()

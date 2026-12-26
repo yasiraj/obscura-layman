@@ -162,6 +162,8 @@ export async function makeMeridian(
         if (what === 'miss') stage.say('droneMiss')
       } else hud.toast('Missed pulse  ·  2 seconds lost', 'warn', 1.5)
     } else if (what === 'good') sound.cue('locked', 0.5)
+    // Not over the voice of a scene; it comes when the flight goes on.
+    if (film) return
     if (!low && s.left <= 60) {
       low = true
       stage.say('minuteLeft')

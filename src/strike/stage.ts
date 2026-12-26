@@ -375,6 +375,8 @@ export async function makeStage<G extends Ground>(
     s.people?.advance(dt, world.height)
     for (const u of units) u.craft.update(dt, u.state)
     const { orders, lines: spoken } = mission.take()
+    // The last word of the flight does not wait behind old hints.
+    if (orders.some((o) => o === 'won' || o === 'lost') && spoken.length) sound.hush()
     for (const id of spoken) say(id)
     return orders
   }
