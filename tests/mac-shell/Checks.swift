@@ -322,7 +322,7 @@ extension Session {
         native.window.makeFirstResponder(web)
         NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: native.window)
         // Start the mission for real: assets, shaders and a few seconds of flight.
-        _ = try await js("Array.from(document.querySelectorAll('button')).find(b=>/^Start mission/.test(b.textContent.trim())).click()")
+        _ = try await js("Array.from(document.querySelectorAll('button')).find(b=>/^Launch mission/.test(b.textContent.trim())).click()")
         let began = Date()
         while try await js("document.querySelector('.strike-hud').dataset.screen") as? String != "drone" {
             try check(Date().timeIntervalSince(began) < 45, "The mission did not load")

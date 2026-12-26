@@ -352,6 +352,12 @@ export class Mesher {
     g.setAttribute('aid', new T.BufferAttribute(this.id.slice(0, n), 1))
     g.setIndex(new T.BufferAttribute(new Uint32Array(this.index), 1))
     g.computeBoundingSphere()
+    // A city is some 130 MB of corners. Once the graphics card has them, nothing here reads them again.
+    for (const a of [...Object.values(g.attributes), g.index!])
+      if (a instanceof T.BufferAttribute)
+        a.onUpload(() => {
+          a.array = new (a.array.constructor as new (n: number) => T.TypedArray)(0)
+        })
     return g
   }
 }
