@@ -1,9 +1,10 @@
 /** Everything both flights share: world, weapons, damage, people, radio and the camera frame. */
 import * as T from 'three'
 import type { Assets } from './assets'
+import type { Visible } from './city/view'
 import { blastDamage, gap, makeCombat, weapons, type Impact, type Shot } from './combat'
 import type { Context, Craft, CraftName, Effects, Kind, MakeCraft, Scenery, Side, Target } from './contract'
-import type { Crowd } from './crowd'
+import type { Crowd, Actor } from './crowd'
 import type { Hud, Mark, Result, Settings } from './hud'
 import type { Input } from './input'
 import type { Mission } from './mission'
@@ -70,7 +71,13 @@ export async function makeStage<G extends Ground>(
   const ctx: Context = { renderer, assets, sky }
   const world = build(ctx)
   scene.add(world.root)
-  const cityLight = world.root.userData.meridian ? sky.cityLighting() : null
+  let cityLight = world.root.userData.meridian ? sky.cityLighting() : null
+  let disposed = false
+  async function setWeather(next: Weather) {
+    if (disposed || !(await sky.set(next)) || disposed) return false
+    if (cityLight) cityLight = sky.cityLighting()
+    return true
+  }
   const sea = makeSea(assets, world.shore, world.extent, world.root.userData.clarity as number | undefined)
   scene.add(sea.mesh)
   const effects = effectsFor(ctx, world.height)
@@ -86,6 +93,7 @@ export async function makeStage<G extends Ground>(
   const streak = new T.Vector3()
   /** Where the camera points without the shake */
   const still = new T.Quaternion()
+  const shakePose = new T.Quaternion()
   let shaken = false
   const look = {
     metro: !!cityLight,
@@ -104,6 +112,10 @@ export async function makeStage<G extends Ground>(
     rumble: 0,
     people: null as Townsfolk | null,
     crowd: null as Crowd | null,
+    /** The small monitor can still see a street long after the main camera has left it. */
+    escortVisible: null as Visible | null,
+    /** Roof crews and other people whose animation has its own timing. */
+    crew: [] as Actor[],
     near: 60,
     limit: 900,
     quiet: false,
@@ -126,7 +138,7 @@ export async function makeStage<G extends Ground>(
   function unit(
     craft: CraftName,
     variant: number,
-    o: { id: string; name: string; kind: Kind; side: Side; hp: number; aloft?: boolean },
+    o: { id: string; name: string; kind: Kind; side: Side; hp: number; aloft?: boolean; nonCombat?: boolean },
   ): Unit {
     const c = make(craft, variant)
     const u: Unit = {
@@ -155,7 +167,7 @@ export async function makeStage<G extends Ground>(
     c.root.name = o.id
     scene.add(c.root)
     units.push(u)
-    targets.push(u.target)
+    if (!o.nonCombat) targets.push(u.target)
     return u
   }
   function remove(u: Unit) {
@@ -367,7 +379,7 @@ export async function makeStage<G extends Ground>(
   function advance(dt: number) {
     s.time += dt
     // Shake is only for the picture; the camera must not steer by it.
-    if (shaken) camera.quaternion.copy(still)
+    if (shaken && camera.quaternion.equals(shakePose)) camera.quaternion.copy(still)
     shaken = false
     for (let i = queue.length - 1; i >= 0; i--) if (queue[i].at <= s.time) queue.splice(i, 1)[0].run()
     combat.advance(dt, targets, impact)
@@ -396,6 +408,7 @@ export async function makeStage<G extends Ground>(
       camera.rotateX(sway(t, 1) * knock + sway(t * 0.45, 4) * hum)
       camera.rotateY(sway(t, 2) * knock + sway(t * 0.4, 5) * hum)
       camera.rotateZ(sway(t * 0.8, 3) * knock * 0.8 + sway(t * 0.3, 6) * hum)
+      shakePose.copy(camera.quaternion)
       s.shake *= Math.exp(-dt * 3.4)
     }
     camera.updateMatrixWorld()
@@ -406,23 +419,26 @@ export async function makeStage<G extends Ground>(
     // At jet speed the true streaks would fill the sky, so they are held to a storm-wind length.
     effects.rain(rain, streak.copy(eyeSpeed).clampLength(0, 42))
     effects.update(dt, camera, post.height)
-    if (s.crowd && s.people) s.crowd.update(s.people.people, eye, s.near, s.limit)
+    if (s.crowd && s.people) s.crowd.update(s.people.people, eye, s.near, s.limit, s.escortVisible, s.crew)
     if (s.quiet) return
     look.seconds = s.time
     cityLight?.(camera, look.sensor === 'colour')
+    const currentSky = sky.state.name
     look.exposure =
       sky.state.preset.exposure *
       (!cityLight
         ? 1
         : look.sensor === 'infrared'
-          ? { day: 0.6, dusk: 1.1, night: 5, storm: 1.6 }[weather]
+          ? { day: 0.6, dusk: 1.1, night: 5, storm: 1.6 }[currentSky]
           : look.sensor === 'colour'
-            ? { day: 0.88, dusk: 0.91, night: 1, storm: 0.97 }[weather]
+            ? { day: 0.88, dusk: 0.91, night: 1, storm: 0.97 }[currentSky]
             : // The amplifier turns itself down where there is light
-              { day: 0.14, dusk: 0.22, night: 0.75, storm: 0.36 }[weather])
+              { day: 0.14, dusk: 0.22, night: 0.75, storm: 0.36 }[currentSky])
     post.render(scene, camera, look)
   }
   function dispose() {
+    if (disposed) return
+    disposed = true
     for (const f of flying.values()) f.mesh.removeFromParent()
     for (const u of [...units]) remove(u)
     effects.dispose()
@@ -442,8 +458,11 @@ export async function makeStage<G extends Ground>(
     scene,
     camera,
     sky,
+    setWeather,
     world,
     surface,
+    sea,
+    waterline: (x: number, z: number) => sea.waterline(x, z, s.time, sky.state.preset.wind),
     effects,
     combat,
     targets,

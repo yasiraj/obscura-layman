@@ -8,9 +8,28 @@ registerHooks({
   load: (url, context, next) =>
     url.endsWith('.css') ? { format: 'module', source: '', shortCircuit: true } : next(url, context),
 })
-const { makeDirector, pages } = await import('../src/strike/operations/director.ts')
+const { makeDirector, pages, spokenRuntime } = await import('../src/strike/operations/director.ts')
 const { makeShots, clearance, runtime } = await import('../src/strike/operations/shots.ts')
 
+test('every voiced scene leaves room for the radio gate and the end of the recording', async () => {
+  const { lines } = await import('../src/strike/script.ts')
+  const { default: timings } = await import('../src/strike/assets/voice/timings.json', {
+    with: { type: 'json' },
+  })
+  assert.deepEqual(Object.keys(timings).sort(), Object.keys(lines).sort())
+  let count = 0
+  for (const [id, { text }] of Object.entries(lines)) {
+    const kind = id.split('-').at(-1)
+    if (!id.includes('-') || !['intro', 'turn', 'win'].includes(kind)) continue
+    count++
+    for (const opening of [0, 0.22, 0.39]) {
+      const seconds = spokenRuntime(kind, text, opening, id)
+      const available = seconds * (kind === 'intro' ? 1 - opening : 1)
+      assert.ok(available >= timings[id] / 1000 + 0.77, id + ' loses its ending')
+    }
+  }
+  assert.ok(count >= 120)
+})
 function element() {
   const node = {
     children: [],

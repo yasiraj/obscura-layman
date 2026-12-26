@@ -1,12 +1,24 @@
 /** Every radio line in the game. All names, places, forces and events are invented.
  * Voices are rendered from this file by scripts/strike/voices.py; the file name is the id.
  * Ids that mission.ts announces are used here unchanged. */
+import { dispatches } from './operations/dispatch.ts'
 import { operations } from './operations/briefs.ts'
 import type { RadioLine } from './contract'
 
 type Script = Record<string, [who: RadioLine['who'], text: string]>
 
 const script: Script = {
+  findLamp: ['Analyst', 'Watch the length of the flashes. Match them to the call, then hold E.'],
+  findSource: ['Analyst', 'Follow the bearing with your camera. When the signal peaks, zoom in and scan.'],
+  winchGuide: ['Lead', 'Steer over the pad. Hold E to lower the load.'],
+  seaGuide: ['Overwatch', 'You have the lifter. Fly the diamond inside the ring. Press E to drop a float.'],
+  seaMiss: ['Lead', 'They can’t reach that one. Try again.'],
+  seaSafe: ['Lead', 'They’ve got it. Next swimmer.'],
+  seaClear: ['Lead', 'Everyone has a float. Launch inbound.'],
+  loadDown: ['Lead', 'Load down. Cable clear.'],
+  signalLost: ['Analyst', 'Wrong pattern. Try another light.'],
+  newCall: ['Overwatch', 'Warden, we have a call for you.'],
+  returnPatrol: ['Lead', 'All clear. Returning to patrol.'],
   march: ['Lead', 'We have the road. Stay with us, Warden.'],
   halt: ['Lead', 'Holding. Give us the word.'],
   lostCar: ['Lead', 'We lost a vehicle. Keep the others moving.'],
@@ -181,7 +193,7 @@ const script: Script = {
   ],
   lose: ['Overwatch', 'We have lost the signal. The mission is over. Rescue is already on its way.'],
 }
-for (const op of operations) {
+for (const op of [...operations, ...dispatches]) {
   script[op.id + '-intro'] = ['Overwatch', op.intro]
   script[op.id + '-turn'] = [op.number % 2 ? 'Lead' : 'Analyst', op.turn]
   script[op.id + '-win'] = ['Lead', op.ending]

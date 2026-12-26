@@ -592,6 +592,31 @@ export function raider(): Style {
   const S = 270
   const sheet = new Sheet(1024, 1024, 0.5)
   const sand = '#80796a'
+  /** Seam behind the leading edge, and the elevon cut out of the outer trailing edge. u = z, v = x. */
+  const elevon = (p: import('./sheet').Pen) => {
+    p.seam(
+      [
+        [-0.2, 0.22],
+        [0.66, 1.4],
+      ],
+      0.007,
+    )
+    p.seam(
+      [
+        [0.77, 0.55],
+        [0.565, 0.55],
+        [0.93, 1.32],
+        [1.06, 1.32],
+      ],
+      0.011,
+      0.8,
+    )
+    for (const x of [0.66, 0.92, 1.18])
+      p.rect(0.545 + (x - 0.55) * 0.47, x - 0.022, 0.6 + (x - 0.55) * 0.47, x + 0.022, {
+        c: '#4a443a',
+        d: [0.7, 0.8, 1],
+      })
+  }
   const paint = (p: import('./sheet').Pen, low: boolean) => {
     p.rect(-3, -2, 3, 3, { c: low ? '#8f8a7e' : sand, d: [0.5, 1, 1] })
     p.blotch(60, -1.8, -0.4, 1.9, 1.6, [0.05, 0.3], ['#ffffff', '#2a2520', '#6b4a30'], 0.13, 1.5, 0.8)
@@ -612,19 +637,16 @@ export function raider(): Style {
   }
   sheet.view('top', { x: 0, y: 0, w: 1024, h: 432, u: [2, -1.85, 1], v: [0, 0, 1], s: S, fold: true }, (p) => {
     paint(p, false)
-    p.path(
-      [
-        [-0.15, 0.5],
-        [0.95, 1.5],
-      ],
-      { c: '#1a1613', w: 0.008, open: true },
-    )
+    elevon(p)
     p.rival(0.5, 0.86, 0.13)
   })
   sheet.view(
     'bottom',
     { x: 0, y: 432, w: 1024, h: 300, u: [2, -1.85, 1], v: [0, 0, 1], s: S, fold: true },
-    (p) => paint(p, true),
+    (p) => {
+      paint(p, true)
+      elevon(p)
+    },
   )
   sheet.view('left', { x: 0, y: 732, w: 1000, h: 260, u: [2, -1.85, 1], v: [1, 0.5, -1], s: S }, (p) => {
     paint(p, false)
@@ -778,6 +800,76 @@ export function raider(): Style {
   )
   k.add(rod([0, 0.18, -1.1], [0, 0.3, -1.02], 0.006, 5), { c: '#1a1a1a', rough: 0.5 })
   k.add(box(0.07, 0.02, 0.07, 0.006), { c: '#d4d3cb', rough: 0.5 }, [0, 0.205, -0.75])
+  // Elevon linkages: servo blister, pushrod and horn on each wing. They break away with the wings.
+  const onWing: Look = { mirror: true, part: 2, partR: 3 }
+  k.add(box(0.055, 0.026, 0.11, 0.01), { ...onWing, c: '#5b5649', rough: 0.6 }, [0.9, 0.183, 0.56])
+  k.add(rod([0.9, 0.195, 0.6], [0.9, 0.205, 0.79], 0.0045, 5), { ...onWing, c: '#9a9d9e', metal: 0.8 })
+  k.add(
+    plate(
+      [
+        [0.76, 0.16],
+        [0.79, 0.212],
+        [0.805, 0.212],
+        [0.83, 0.16],
+      ],
+      0.008,
+    ),
+    { ...onWing, c: '#2b2a27', rough: 0.55 },
+    [0.9, 0, 0],
+  )
+  // Pitot probe, fuel cap, seeker bezel, plug leads and the propeller bolts.
+  k.add(rod([1.12, 0.15, 0.4], [1.12, 0.15, 0.22], 0.006, 5, 0.004), {
+    c: '#a9acad',
+    rough: 0.35,
+    metal: 0.8,
+  })
+  k.add(
+    turned(
+      [
+        [0, 0.045],
+        [0.012, 0.045],
+        [0.02, 0.03],
+      ],
+      14,
+    ),
+    { c: '#3a3833', rough: 0.45, metal: 0.6 },
+    [0, 0.195, -0.45],
+    [-Math.PI / 2, 0, 0],
+  )
+  k.add(
+    turned(
+      [
+        [-1.7, 0.058],
+        [-1.685, 0.07],
+        [-1.665, 0.074],
+      ],
+      18,
+      0,
+      true,
+    ),
+    { c: '#3f3c36', rough: 0.4, metal: 0.7 },
+  )
+  k.add(
+    pipe(
+      [
+        [0.15, 0.065, 1.4],
+        [0.1, 0.105, 1.39],
+        [0.05, 0.085, 1.45],
+      ],
+      0.008,
+      5,
+      true,
+    ),
+    { c: '#161514', rough: 0.8, mirror: true },
+  )
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2
+    k.add(box(0.012, 0.012, 0.016, 0.003), { c: '#5d5f60', rough: 0.3, metal: 0.9, part: 1 }, [
+      Math.cos(a) * 0.028,
+      0.02 + Math.sin(a) * 0.028,
+      1.636,
+    ])
+  }
   return {
     body: k.build(),
     skin: sheet.textures(),

@@ -139,10 +139,44 @@ test('the convoy drives the whole route smoothly, in line, and arrives', () => {
   })
   assert.ok(convoy.arrived, `progress ${convoy.progress}`)
   assert.equal(convoy.progress, 1)
-  assert.ok(top > 9 && top < 12.6, `top speed ${top}`)
+  // A vehicle left behind may press on, by a quarter at most.
+  assert.ok(top > 9 && top <= 15.05, `top speed ${top}`)
   assert.ok(Math.abs(convoy.distance - convoy.length) < 0.01)
   assert.equal(convoy.at(0.5).y, 2)
   assert.notEqual(convoy.at(0.5), convoy.at(0.5))
+})
+
+test('the front pairs slow together when a walker separates the last vehicle at a stop', () => {
+  const stage = makeStage()
+  const points = roads.nodes.slice(0, 9).map((p) => new T.Vector3(p.x, 0, p.z))
+  const convoy = makeConvoy(stage, points, { seed: 4, kind: 'evac', speed: 16, count: 4, traffic: 0 })
+  const cars = convoy.units
+  const tail = cars.at(-1).target
+  const p = {
+    x: tail.position.x + tail.half.z + 2,
+    z: tail.position.z,
+    heading: 0,
+    clip: 'walk',
+    crossing: true,
+  }
+  stage.state.people = { people: [p] }
+  let gap = 0
+  const check = () => {
+    for (let i = 1; i < cars.length; i++) {
+      const a = cars[i - 1].target,
+        b = cars[i].target
+      gap = Math.max(gap, a.position.x - b.position.x - a.half.z - b.half.z)
+      assert.ok(a.position.x - b.position.x > a.half.z + b.half.z)
+    }
+  }
+  run(convoy, 10, true, check)
+  assert.ok(tail.position.x + tail.half.z <= p.x, 'the walker has priority')
+  assert.ok(cars[0].target.position.x > 50, 'the front makes room to cross')
+  stage.state.people.people.length = 0
+  run(convoy, 20, true, check)
+  assert.ok(gap < 36, `gap reached ${gap.toFixed(1)} m`)
+  assert.ok(tail.position.x > 200, 'the end of the convoy catches up')
+  assert.ok(cars[0].target.position.x - tail.position.x < 63, 'the formation is restored')
 })
 
 test('it halts on command and goes again', () => {

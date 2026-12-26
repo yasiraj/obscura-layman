@@ -3,6 +3,8 @@ import type { Difficulty } from '../mission'
 import type { Sensor } from '../post'
 import { clamp } from '../util'
 import type { Beat, Operation } from './briefs'
+import { makeLifeline, type Lifeline, type SeaControls } from './lifeline.ts'
+import { makeWinch, readPattern, type Winch, type WinchInput } from './rescue'
 
 export const optics = { colour: 'Colour', infrared: 'White-hot', night: 'Night' } as const
 export const formatTime = (v: number) => {
@@ -78,6 +80,16 @@ export function budget(op: Operation, level: Difficulty, length = op.metres) {
       case 'inspect':
         overhead += 20
         break
+      case 'locate':
+        overhead += 46
+        break
+      case 'lifeline':
+        overhead += 30 + b.count * 27
+        break
+      case 'winch':
+        overhead += 36
+        break
+      case 'signal':
       case 'search':
         overhead += 32
         break
@@ -105,6 +117,14 @@ export const beatName = (b: Beat) => {
       return 'Precision drop'
     case 'inspect':
       return 'Survey'
+    case 'locate':
+      return 'Radio search'
+    case 'signal':
+      return 'Light signal'
+    case 'lifeline':
+      return 'Water rescue'
+    case 'winch':
+      return 'Cargo winch'
     case 'search':
       return 'Beacon search'
     case 'choice':
@@ -129,6 +149,22 @@ export function brief(b: Beat) {
       return 'Track the drop zone and time the release for the crosswind.'
     case 'inspect':
       return 'Select ' + optics[b.sensor] + ' and scan ' + b.label + ' with E.'
+    case 'locate':
+      return (
+        'Pan along the radio bearing. When you find the roof, switch to ' +
+        optics[b.sensor] +
+        ' and hold E to scan.'
+      )
+    case 'signal':
+      return (
+        'Match the flashes to the call. Look for ' +
+        readPattern(b.pattern) +
+        '. Use T to check another light and hold E to confirm.'
+      )
+    case 'lifeline':
+      return 'Fly with WASD. Put the projected splash inside a swimmer’s circle and press E to release a float.'
+    case 'winch':
+      return 'Steer the load with WASD or the arrow keys. Hold E to lower it onto the marked pad.'
     case 'search':
       return 'Check the beacons with ' + optics[b.sensor] + '. Confirm the one marked ' + b.code + '.'
     case 'choice':
@@ -171,15 +207,32 @@ export interface Observation {
   /** Camera sees the subject under the reticle. In a search this includes decoys. */
   aligned: boolean
   correct: boolean
+  /** Prevent a partial scan of one roof from counting on a different one. */
+  pin?: string
 }
 export interface Action {
+  sea?: SeaControls
+  steer?: WinchInput
   command: boolean
   press: boolean
   hold: boolean
   select: 0 | 1 | 2
 }
 export type Feedback =
-  'next' | 'wrong' | 'good' | 'miss' | 'go' | 'stop' | 'launch' | 'drop' | 'off' | 'armour' | 'charge'
+  | 'next'
+  | 'wrong'
+  | 'good'
+  | 'miss'
+  | 'go'
+  | 'stop'
+  | 'launch'
+  | 'drop'
+  | 'off'
+  | 'armour'
+  | 'charge'
+  | 'released'
+  | 'saved'
+  | 'short'
 export function makeRules(op: Operation, difficulty: Difficulty, roadLength: number) {
   const tune = rules(difficulty)
   const total = budget(op, difficulty, roadLength)
@@ -209,9 +262,33 @@ export function makeRules(op: Operation, difficulty: Difficulty, roadLength: num
     travel: 0,
     visible: 0,
     hazardTime: 0,
+    lifeline: null as Lifeline | null,
+    rescued: 0,
+    winch: null as Winch | null,
+    onCall: false,
+    pin: '',
   }
   const s = state
-  const current = () => op.beats[s.index]
+  const fresh = { ...state }
+  let plan = op.beats
+  const current = () => plan[s.index]
+  const prepare = () => {
+    const b = current()
+    s.lifeline =
+      b.kind === 'lifeline'
+        ? makeLifeline(op.seed + s.index + Math.round(b.at * 1e4), b.count, b.wind, difficulty)
+        : null
+    s.winch = b.kind === 'winch' ? makeWinch(op.seed + s.index, b.wind, difficulty) : null
+    s.pin = ''
+  }
+  prepare()
+  // Dropping a Free Play call clears only its own clock, equipment and counters.
+  function call(beats: Beat[] | null) {
+    plan = beats ?? op.beats
+    Object.assign(s, fresh, { onCall: !!beats, left: beats ? budget({ ...op, beats }, difficulty, 0) : total })
+    cool = 0
+    prepare()
+  }
   const lose = (reason: Failure) => {
     s.outcome = 'lost'
     s.reason = reason
@@ -220,7 +297,7 @@ export function makeRules(op: Operation, difficulty: Difficulty, roadLength: num
   }
   const next = (): Feedback => {
     s.moving = false
-    if (s.index === op.beats.length - 1) {
+    if (s.index === plan.length - 1) {
       s.outcome = 'won'
       return 'next'
     }
@@ -229,6 +306,7 @@ export function makeRules(op: Operation, difficulty: Difficulty, roadLength: num
     s.previous = s.travel
     s.signal = tune.signal
     s.launched = false
+    prepare()
     return 'next'
   }
   // A moving indicator crosses a fixed band. The wind also drives the physical payload.
@@ -258,6 +336,11 @@ export function makeRules(op: Operation, difficulty: Difficulty, roadLength: num
     if (o.vehicles < minimum) return lose('convoy')
     if (!o.landmark) return lose('landmark')
     if (s.left <= 0) return lose('time')
+    const pin = o.pin ?? ''
+    if (pin !== s.pin && (b.kind === 'search' || b.kind === 'signal')) {
+      s.hold = s.visible = 0
+      s.pin = pin
+    }
     const clear = o.aligned && o.zoom >= tune.zoom && (!('sensor' in b) || b.sensor === o.sensor)
     s.visible = clear ? s.visible + dt : 0
     if (b.kind === 'choice') {
@@ -301,11 +384,26 @@ export function makeRules(op: Operation, difficulty: Difficulty, roadLength: num
       }
       return
     }
-    if (b.kind === 'inspect' || b.kind === 'search') {
+    if (b.kind === 'lifeline') {
+      const flight = s.lifeline!
+      const event = flight.update(dt, a.sea ?? { x: 0, z: 0, release: a.press })
+      if (event === 'saved') s.rescued++
+      if (event === 'short') s.misses++
+      if (flight.state.hold >= 4.1) return next()
+      return event
+    }
+    if (b.kind === 'winch') {
+      const w = s.winch!
+      w.update(dt, a.steer ?? { x: 0, z: 0, lower: a.hold })
+      s.hold = 1 - w.state.height / 12
+      if (w.state.planted && w.state.hold >= 0.95) return next()
+      return
+    }
+    if (b.kind === 'inspect' || b.kind === 'search' || b.kind === 'locate' || b.kind === 'signal') {
       s.hold = clamp(s.hold + dt * (clear && a.hold ? 1 : -0.75), 0, tune.scan)
       if (a.press && !clear) return 'off'
       if (s.hold >= tune.scan) {
-        if (b.kind === 'inspect' || o.correct) return next()
+        if (b.kind === 'inspect' || b.kind === 'locate' || o.correct) return next()
         s.misses++
         s.left = Math.max(0, s.left - 6)
         s.hold = 0
@@ -343,6 +441,7 @@ export function makeRules(op: Operation, difficulty: Difficulty, roadLength: num
     const rows = [
       { label: 'Objectives', points: completed * 900 },
       { label: 'Drones stopped', points: s.defended * 240 },
+      { label: 'Swimmers secured', points: s.rescued * 360 },
       { label: 'Safe arrivals', points: won ? s.fleet * 360 : 0 },
       { label: 'Time remaining', points: won ? Math.round((s.left / total) * 1800) : 0 },
       { label: 'Missed checks', points: -s.misses * 160 },
@@ -378,6 +477,6 @@ export function makeRules(op: Operation, difficulty: Difficulty, roadLength: num
       summary: s.reason ? failureText(s.reason, op) : op.ending,
     }
   }
-  return { state, current, advance, meter, result, total, minimum, tune }
+  return { state, current, advance, meter, result, total, minimum, tune, call, count: () => plan.length }
 }
 export type OperationRules = ReturnType<typeof makeRules>

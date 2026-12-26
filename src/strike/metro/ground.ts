@@ -4,6 +4,7 @@ import type { Context } from '../contract'
 import { clamp, lerp, random, smooth } from '../util'
 import { makeQuays } from './quays'
 import { CELL, defs, noise, Occ, FINE, type Layout } from './plan'
+import { Grow } from './grow'
 
 // ---- the photographs every ground surface is made of
 
@@ -348,36 +349,30 @@ export function blocks(plan: Layout): Blocks {
     used = new Uint8Array(m * m),
     { urban, n } = plan.grid,
     { bits, m: om } = plan.occ
-  for (let j = 0; j < m; j++) {
-    const z = (j + 0.5) * S,
-      gj = Math.min(n, Math.round(z / CELL)),
-      oj = Math.min(om - 1, Math.floor(z / FINE))
-    for (let i = 0; i < m; i++) {
-      const x = (i + 0.5) * S
-      if (
-        !urban[gj * (n + 1) + Math.min(n, Math.round(x / CELL))] ||
-        bits[oj * om + Math.min(om - 1, Math.floor(x / FINE))] & (Occ.water | Occ.reserved)
-      )
-        used[j * m + i] = 1
-    }
+  // Nine million squares in the widest city: which terrain and occupancy column each lies in is worked out once.
+  const terrain = Int32Array.from({ length: m }, (_, i) => Math.min(n, Math.round(((i + 0.5) * S) / CELL))),
+    occupancy = Int32Array.from({ length: m }, (_, i) => Math.min(om - 1, Math.floor(((i + 0.5) * S) / FINE)))
+  for (let j = 0, o = 0; j < m; j++) {
+    const gj = terrain[j] * (n + 1),
+      oj = occupancy[j] * om
+    for (let i = 0; i < m; i++, o++)
+      if (!urban[gj + terrain[i]] || bits[oj + occupancy[i]] & (Occ.water | Occ.reserved)) used[o] = 1
   }
-  const index = (x: number, z: number) => {
-    const i = Math.floor((x + half) / S),
-      j = Math.floor((z + half) / S)
-    return i < 0 || j < 0 || i >= m || j >= m ? -1 : j * m + i
-  }
+  /** Marks every square whose middle lies inside the turned rectangle. */
   const stamp = (cx: number, cz: number, hw: number, hd: number, a: number, bit = 1) => {
     const c = Math.cos(a),
       s = Math.sin(a),
-      r = Math.hypot(hw, hd)
-    for (let z = cz - r; z <= cz + r + S; z += S)
-      for (let x = cx - r; x <= cx + r + S; x += S) {
-        const k = index(x, z)
-        if (k < 0) continue
-        const dx = (Math.floor((x + half) / S) + 0.5) * S - half - cx,
-          dz = (Math.floor((z + half) / S) + 0.5) * S - half - cz
-        if (Math.abs(dx * c + dz * s) < hw && Math.abs(dz * c - dx * s) < hd) used[k] |= bit
+      r = Math.hypot(hw, hd),
+      i0 = Math.max(0, Math.floor((cx - r + half) / S)),
+      i1 = Math.min(m - 1, Math.floor((cx + r + half) / S)),
+      j1 = Math.min(m - 1, Math.floor((cz + r + half) / S))
+    for (let j = Math.max(0, Math.floor((cz - r + half) / S)); j <= j1; j++) {
+      const dz = (j + 0.5) * S - half - cz
+      for (let i = i0; i <= i1; i++) {
+        const dx = (i + 0.5) * S - half - cx
+        if (Math.abs(dx * c + dz * s) < hw && Math.abs(dz * c - dx * s) < hd) used[j * m + i] |= bit
       }
+    }
   }
   const { nodes } = plan.roads
   for (const e of plan.edges) {
@@ -395,8 +390,9 @@ export function blocks(plan: Layout): Blocks {
   for (let i = 0; i < plan.trees.length; i += 6) stamp(plan.trees[i], plan.trees[i + 2], 2, 2, 0, 2)
 
   const free = (x: number, z: number, block = 1) => {
-    const k = index(x, z)
-    return k >= 0 && !(used[k] & block)
+    const i = Math.floor((x + half) / S),
+      j = Math.floor((z + half) / S)
+    return i >= 0 && j >= 0 && i < m && j < m && !(used[j * m + i] & block)
   }
   /** Whether the strip of the rectangle from (u0,v0) to (u1,v1) is open. */
   const clear = (
@@ -633,11 +629,16 @@ export function blocks(plan: Layout): Blocks {
       score = 1e9
     const i = Math.floor(x / 80),
       j = Math.floor(z / 80)
+    // (the root is taken only of a building that might be the nearest yet)
+    let most = Infinity
     for (let u = i - 1; u <= i + 1; u++)
       for (let v = j - 1; v <= j + 1; v++)
         for (const l of nearby.get(u * 4096 + v) ?? []) {
-          const q = Math.hypot(l.x - x, l.z - z)
-          if (q < score) ((score = q), (best = l))
+          const dx = l.x - x,
+            dz = l.z - z
+          if (dx * dx + dz * dz > most) continue
+          const q = Math.hypot(dx, dz)
+          if (q < score) ((score = q), (best = l), (most = q * q * 1.000000001))
         }
     return best
   }
@@ -703,19 +704,36 @@ export function blocks(plan: Layout): Blocks {
 
 // ---- decals that lie exactly on the terrain triangles
 
-type P = number[]
-function cut(poly: P[], side: (p: P) => number) {
-  const out: P[] = []
-  for (let i = 0; i < poly.length; i++) {
-    const a = poly[i],
-      b = poly[(i + 1) % poly.length],
-      u = side(a),
-      v = side(b)
-    if (u >= 0) out.push(a)
+/** A polygon while it is being clipped: x, z, u, v for each corner, in scratch space used again and again. */
+type Shape = Float64Array
+/** How far a corner lies on the kept side of one edge of the terrain cell at (x, z), or of its diagonal. */
+function side(edge: number, px: number, pz: number, x: number, z: number) {
+  if (edge === 0) return px - x
+  if (edge === 1) return x + CELL - px
+  if (edge === 2) return pz - z
+  if (edge === 3) return z + CELL - pz
+  return (edge === 4 ? -1 : 1) * ((px - x + pz - z) / CELL - 1)
+}
+/** Cuts the first `count` corners of `from` along one edge into `to`; says how many corners are left. */
+function cut(from: Shape, count: number, to: Shape, edge: number, x: number, z: number) {
+  let out = 0
+  if (!count) return out
+  let u = side(edge, from[0], from[1], x, z)
+  const first = u
+  for (let i = 0; i < count; i++) {
+    const a = i * 4,
+      b = i + 1 < count ? a + 4 : 0,
+      v = b ? side(edge, from[b], from[b + 1], x, z) : first
+    if (u >= 0) {
+      for (let k = 0; k < 4; k++) to[out * 4 + k] = from[a + k]
+      out++
+    }
     if (u >= 0 !== v >= 0) {
       const t = u / (u - v)
-      out.push(a.map((q, k) => q + (b[k] - q) * t))
+      for (let k = 0; k < 4; k++) to[out * 4 + k] = from[a + k] + (from[b + k] - from[a + k]) * t
+      out++
     }
+    u = v
   }
   return out
 }
@@ -723,34 +741,67 @@ function cut(poly: P[], side: (p: P) => number) {
 function decals(plan: Layout, parcels: Parcel[]) {
   const half = plan.extent / 2,
     { n, y } = plan.grid
-  type Bin = { pos: number[]; local: number[]; info: number[]; index: number[] }
+  type Bin = {
+    pos: Grow<Float32Array>
+    local: Grow<Float32Array>
+    info: Grow<Float32Array>
+    index: Grow<Uint32Array>
+  }
   const bins = new Map<string, Bin>()
+  // A park's 48 corners can gain one with each of the five cuts.
+  const shape = () => new Float64Array(64 * 4),
+    quad = shape(),
+    west = shape(),
+    east = shape(),
+    north = shape(),
+    cell = shape(),
+    tri = shape()
   for (const p of parcels) {
     const key = `${Math.floor(p.x / 1100)}:${Math.floor(p.z / 1100)}`
     let bin = bins.get(key)
-    if (!bin) bins.set(key, (bin = { pos: [], local: [], info: [], index: [] }))
+    if (!bin)
+      bins.set(
+        key,
+        (bin = {
+          pos: new Grow(Float32Array),
+          local: new Grow(Float32Array),
+          info: new Grow(Float32Array),
+          index: new Grow(Uint32Array),
+        }),
+      )
     const c = Math.cos(p.a),
       s = Math.sin(p.a)
     // Parks are ellipses, everything else a rectangle. Each corner: x, z, u, v
-    const outline =
-      p.kind === Yard.park
-        ? Array.from({ length: 48 }, (_, i) => {
-            const t = (i / 48) * Math.PI * 2
-            return [Math.cos(t) * p.hw, Math.sin(t) * p.hd]
-          })
-        : [
-            [-p.hw, -p.hd],
-            [p.hw, -p.hd],
-            [p.hw, p.hd],
-            [-p.hw, p.hd],
-          ]
-    const quad = outline.map(([u, v]) => [p.x + u * c - v * s, p.z + u * s + v * c, u, v])
-    const xs = quad.map((q) => q[0]),
-      zs = quad.map((q) => q[1])
-    const i0 = clamp(Math.floor((Math.min(...xs) + half) / CELL), 0, n - 1),
-      i1 = clamp(Math.floor((Math.max(...xs) + half) / CELL), 0, n - 1),
-      j0 = clamp(Math.floor((Math.min(...zs) + half) / CELL), 0, n - 1),
-      j1 = clamp(Math.floor((Math.max(...zs) + half) / CELL), 0, n - 1)
+    const corners = p.kind === Yard.park ? 48 : 4
+    let minX = Infinity,
+      maxX = -Infinity,
+      minZ = Infinity,
+      maxZ = -Infinity
+    for (let i = 0; i < corners; i++) {
+      let u: number, v: number
+      if (p.kind === Yard.park) {
+        const t = (i / 48) * Math.PI * 2
+        u = Math.cos(t) * p.hw
+        v = Math.sin(t) * p.hd
+      } else {
+        u = i === 1 || i === 2 ? p.hw : -p.hw
+        v = i < 2 ? -p.hd : p.hd
+      }
+      const qx = p.x + u * c - v * s,
+        qz = p.z + u * s + v * c
+      quad[i * 4] = qx
+      quad[i * 4 + 1] = qz
+      quad[i * 4 + 2] = u
+      quad[i * 4 + 3] = v
+      minX = Math.min(minX, qx)
+      maxX = Math.max(maxX, qx)
+      minZ = Math.min(minZ, qz)
+      maxZ = Math.max(maxZ, qz)
+    }
+    const i0 = clamp(Math.floor((minX + half) / CELL), 0, n - 1),
+      i1 = clamp(Math.floor((maxX + half) / CELL), 0, n - 1),
+      j0 = clamp(Math.floor((minZ + half) / CELL), 0, n - 1),
+      j1 = clamp(Math.floor((maxZ + half) / CELL), 0, n - 1)
     // Later parcels sit a hair higher than the parks and squares below them.
     const lift =
       p.kind === Yard.plaza || p.kind === Yard.park || p.kind === Yard.mall
@@ -766,39 +817,55 @@ function decals(plan: Layout, parcels: Parcel[]) {
           h10 = y[j * (n + 1) + i + 1],
           h01 = y[(j + 1) * (n + 1) + i],
           h11 = y[(j + 1) * (n + 1) + i + 1]
-        let cell = cut(quad, (q) => q[0] - x)
-        cell = cut(cell, (q) => x + CELL - q[0])
-        cell = cut(cell, (q) => q[1] - z)
-        cell = cut(cell, (q) => z + CELL - q[1])
-        if (cell.length < 3) continue
+        let count = cut(quad, corners, west, 0, x, z)
+        count = cut(west, count, east, 1, x, z)
+        count = cut(east, count, north, 2, x, z)
+        count = cut(north, count, cell, 3, x, z)
+        if (count < 3) continue
         for (const upper of [false, true]) {
-          const tri = cut(cell, (q) => (upper ? 1 : -1) * ((q[0] - x + q[1] - z) / CELL - 1))
-          if (tri.length < 3) continue
+          const found = cut(cell, count, tri, upper ? 5 : 4, x, z)
+          if (found < 3) continue
           const first = bin.pos.length / 3
-          for (const q of tri) {
-            const fx = (q[0] - x) / CELL,
-              fz = (q[1] - z) / CELL
+          let at = bin.pos.room(found * 3),
+            own = bin.local.room(found * 4),
+            kind = bin.info.room(found * 2)
+          for (let q = 0; q < found * 4; q += 4) {
+            const fx = (tri[q] - x) / CELL,
+              fz = (tri[q + 1] - z) / CELL
             const h = upper
               ? h11 + (h01 - h11) * (1 - fx) + (h10 - h11) * (1 - fz)
               : h00 + (h10 - h00) * fx + (h01 - h00) * fz
-            bin.pos.push(q[0], h + lift, q[1])
-            bin.local.push(q[2], q[3], p.hw, p.hd)
-            bin.info.push(p.kind, p.seed)
+            bin.pos.data[at++] = tri[q]
+            bin.pos.data[at++] = h + lift
+            bin.pos.data[at++] = tri[q + 1]
+            bin.local.data[own++] = tri[q + 2]
+            bin.local.data[own++] = tri[q + 3]
+            bin.local.data[own++] = p.hw
+            bin.local.data[own++] = p.hd
+            bin.info.data[kind++] = p.kind
+            bin.info.data[kind++] = p.seed
           }
           // The parcel's corners turn from +u to +v, which looks clockwise from above.
-          for (let k = 2; k < tri.length; k++) bin.index.push(first, first + k, first + k - 1)
+          let o = bin.index.room((found - 2) * 3)
+          for (let k = 2; k < found; k++) {
+            bin.index.data[o++] = first
+            bin.index.data[o++] = first + k
+            bin.index.data[o++] = first + k - 1
+          }
         }
       }
   }
   return [...bins.values()].map((b) => {
-    const g = new T.BufferGeometry()
-    g.setAttribute('position', new T.Float32BufferAttribute(b.pos, 3))
+    const g = new T.BufferGeometry(),
+      count = b.pos.length / 3
+    g.setAttribute('position', new T.BufferAttribute(b.pos.cut(), 3))
     const normal = new Float32Array(b.pos.length)
     for (let i = 1; i < normal.length; i += 3) normal[i] = 1
     g.setAttribute('normal', new T.BufferAttribute(normal, 3))
-    g.setAttribute('local', new T.Float32BufferAttribute(b.local, 4))
-    g.setAttribute('info', new T.Float32BufferAttribute(b.info, 2))
-    g.setIndex(b.index)
+    g.setAttribute('local', new T.BufferAttribute(b.local.cut(), 4))
+    g.setAttribute('info', new T.BufferAttribute(b.info.cut(), 2))
+    // two bytes a number where the corners allow, as three.js would choose
+    g.setIndex(new T.BufferAttribute(count > 65535 ? b.index.cut() : new Uint16Array(b.index.cut()), 1))
     g.computeBoundingSphere()
     return g
   })
@@ -1063,14 +1130,18 @@ int one=0,two=0;float w1=-1.,w2=-1.;
 for(int i=0;i<10;i++){float s=ws[i];if(s>w1){w2=w1;two=one;w1=s;one=i;}else if(s>w2){w2=s;two=i;}}
 // (the runner-up only shows along borders, so one look-up is enough for it)
 vec4 r1=ratio(ids[one],p,sizes[one]),r2=texture(layers,vec3(p/sizes[two],float(ids[two])));r2.rgb/=max(vec3(.005),mean[ids[two]]);
-float k=clamp((w1+r1.a*.4-w2-r2.a*.4)*2.6+.5,0.,1.);
+// Metres in a pixel. From high up borders melt into each other; sharp ones would look like camouflage.
+float high=smoothstep(.12,.8,length(fwidth(p)));
+float k=clamp((w1+r1.a*.4-w2-r2.a*.4)*mix(2.6,.9,high)+.5,0.,1.);
 vec3 c=mix(surf(tone[ids[two]],r2.rgb,.75),surf(tone[ids[one]],r1.rgb,.75),w2<.01?1.:k);
+if(high>.01){vec3 all=vec3(0.);float sum=1e-3;for(int i=0;i<10;i++){all+=(i==2?mix(tone[2],tone[1],.55):tone[ids[i]])*ws[i];sum+=ws[i];}
+ all/=sum;c=mix(c,all*dot(c,vec3(.3,.6,.1))/max(.01,dot(all,vec3(.3,.6,.1))),high);c=mix(c,all,high*.45);}
 // broad stains and drier ground, so fields are never one colour
 float macro=gn(p/61.)*.6+gn(p/233.)*.4;
-c*=.74+.52*macro;c=mix(c,c*vec3(1.2,1.04,.76),smoothstep(.5,.72,gn(p/97.+31.)));
+c*=.74+.52*macro;c=mix(c,c*vec3(1.2,1.04,.76),smoothstep(.5-.25*high,.72+.2*high,gn(p/97.+31.)));
 float turf=clamp(ws[0]+ws[1],0.,1.);
 // clumps of scrub and longer grass stand darker on open land
-c*=1.-.32*turf*smoothstep(.56,.74,gn(p/23.+9.)*.6+gn(p/6.)*.4);
+c*=1.-(.32-.1*high)*turf*smoothstep(.56-.22*high,.74+.12*high,gn(p/23.+9.)*.6+gn(p/6.)*.4);
 float cliff=smoothstep(.86,.62,vUp);
 if(cliff>.001){vec2 q=vec2(p.x+p.y,vW.y*2.2);vec3 rock=surf(tone[9],ratio(9,q,31.).rgb,.6)*(.72+.5*gn(vec2(vW.y/3.7+gn(p/90.)*3.,p.x/900.))*(.6+.8*gn(vec2(vW.y/14.,p.y/1400.+5.))));c=mix(c,rock,cliff);}
 c*=(1.-cc.b*.75)*texture2D(ao,at).r;

@@ -21,6 +21,7 @@ export function makeVegetation(plan: Layout, ctx: Context) {
     treeSun: { value: ctx.sky.state.direction },
     treeNor: { value: null },
     treeFine: { value: new T.Vector2(44, 0.28) },
+    treeLively: { value: 1 },
   }
   const own: T.Texture[] = []
   const atlas = (name: string) => {
@@ -88,7 +89,9 @@ export function makeVegetation(plan: Layout, ctx: Context) {
     mesh.onBeforeShadow = (_r, _o, _c, _s, g) => {
       full = g.drawRange.count
       const fixed = Math.min(full, g.userData.fixed as number)
-      g.drawRange.count = fixed + Math.ceil((full - fixed) / 12) * 6
+      // Boughs, kept after the sprays, are too thin to matter to a shadow.
+      const boughs = bare ? 0 : (g.userData.boughs as number)
+      g.drawRange.count = fixed + Math.ceil((full - fixed - boughs) / 12) * 6
     }
     mesh.onAfterShadow = (_r, _o, _c, _s, g) => {
       g.drawRange.count = full
@@ -96,11 +99,21 @@ export function makeVegetation(plan: Layout, ctx: Context) {
     root.add(mesh)
     groups.push({ mesh, levels: form.levels, keep: form.keep, box })
   }
+  // Low does without the boughs, which are the last of the full crowns' triangles.
+  const crowns = forms
+    .flat()
+    .map((f) => f.levels[0])
+    .filter((g) => g.userData.boughs)
+    .map((g) => ({ g, whole: g.drawRange.count }))
+  let bare = false
   return {
     root,
     update(seconds: number, eye: T.Vector3, lean = false) {
+      bare = lean
+      for (const { g, whole } of crowns) g.drawRange.count = whole - (lean ? (g.userData.boughs as number) : 0)
       const fine = shared.treeFine.value.set(lean ? 24 : 44, lean ? 0.16 : 0.28)
       shared.treeTime.value = seconds
+      shared.treeLively.value = lean ? 0 : 1
       shared.treeEye.value.copy(eye)
       for (const g of groups) {
         // Enough sprays for the nearest tree of the tile; the shader does the smooth part.

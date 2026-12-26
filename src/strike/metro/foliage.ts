@@ -76,6 +76,39 @@ function trunk(b: Builder, height: number, radius: number, lean = 0, sides = 5, 
       b.index.push(at[r][s], at[r + 1][s], at[r][s + 1], at[r][s + 1], at[r + 1][s], at[r + 1][s + 1])
 }
 
+/** A tapering three-sided bough from the trunk into the crown, seen from below and between the leaves. */
+function bough(b: Builder, from: V, to: V, radius: number) {
+  const first = b.position.length / 3,
+    [dx, dy, dz] = [to[0] - from[0], to[1] - from[1], to[2] - from[2]],
+    flat = Math.hypot(dx, dz) || 1,
+    // Two directions across the bough
+    side: V = [-dz / flat, 0, dx / flat],
+    over = unit(-dx * dy, flat * flat, -dz * dy)
+  for (const [t, at] of [
+    [0, from],
+    [1, to],
+  ] as [number, V][])
+    for (let s = 0; s < 4; s++) {
+      const a = (s / 3) * Math.PI * 2,
+        c = Math.cos(a),
+        q = Math.sin(a),
+        k = radius * (1 - t * 0.65),
+        n: V = [side[0] * c + over[0] * q, side[1] * c + over[1] * q, side[2] * c + over[2] * q]
+      b.vertex(
+        [at[0] + n[0] * k, at[1] + n[1] * k, at[2] + n[2] * k],
+        n,
+        cellUV(4, 3, 0.04 + (s / 3) * 0.92, 0.1 + t * 0.6),
+        [0, 0],
+        [0.85, 0, SOLID, 0.3 + t * 0.25],
+      )
+    }
+  for (let s = 0; s < 3; s++) {
+    const p = first + s,
+      q = p + 4
+    b.index.push(p, p + 1, q, p + 1, q + 1, q)
+  }
+}
+
 type Spray = { p: V; size: number; cell: [number, number]; n: V; shade: number; roll: number; flip: boolean }
 function spray(b: Builder, s: Spray, rank: number, height: number) {
   const h = s.size / 2,
@@ -213,7 +246,15 @@ function fronds(b: Builder, top: V, count: number, seed: number) {
   return coarse
 }
 
-function finish(b: Builder, height: number, fixed: number, sprays: number, keep: number[], each = 6): Form {
+function finish(
+  b: Builder,
+  height: number,
+  fixed: number,
+  sprays: number,
+  keep: number[],
+  each = 6,
+  boughs = 0,
+): Form {
   const attributes = {
     position: new T.Float32BufferAttribute(b.position, 3),
     normal: new T.Float32BufferAttribute(b.normal, 3),
@@ -232,34 +273,60 @@ function finish(b: Builder, height: number, fixed: number, sprays: number, keep:
     // Sprays are stored in order of rank, after whatever is always drawn.
     // Fronds are not sprays: they cannot be left out of a shadow.
     g.userData.fixed = each === 6 ? fixed : Infinity
-    g.setDrawRange(0, fixed + Math.ceil(sprays * k) * each)
+    // Boughs follow the sprays in the list, and only the full crown draws them.
+    g.userData.boughs = k === 1 ? boughs : 0
+    g.setDrawRange(0, fixed + Math.ceil(sprays * k) * each + (g.userData.boughs as number))
     g.boundingSphere = new T.Sphere(new T.Vector3(0, height / 2, 0), reach)
     return g
   })
   return { levels, keep, height }
 }
 
-function leafy(height: number, stem: (b: Builder) => void, o: Crown, keep = [1, 0.66, 0.42, 0.28, 0.16]) {
+function leafy(
+  height: number,
+  stem: (b: Builder) => void,
+  o: Crown,
+  keep = [1, 0.66, 0.42, 0.28, 0.16],
+  fork = 0,
+  radius = 0.1,
+) {
   const b = new Builder()
   stem(b)
   const fixed = b.index.length
   crown(b, o, height)
-  return finish(b, height, fixed, o.count, keep)
+  const before = b.index.length
+  if (fork) {
+    const rnd = random(o.seed + 5)
+    for (let i = 0; i < 4; i++) {
+      // Three reach out to the sides and one carries on upwards.
+      const a = i * 2.1 + rnd() * 0.6,
+        out = i === 3 ? 0.12 : 0.55 + rnd() * 0.2
+      bough(
+        b,
+        [0, fork - 0.45 + i * 0.2, 0],
+        [
+          Math.cos(a) * o.wide * out,
+          o.at + o.tall * (i === 3 ? 0.55 : -0.15 + rnd() * 0.45),
+          Math.sin(a) * o.wide * out,
+        ],
+        radius,
+      )
+    }
+  }
+  return finish(b, height, fixed, o.count, keep, 6, b.index.length - before)
 }
 
 /** Index matches Species in plan.ts: broad, pine, palm, cypress, blossom, scrub. Two shapes of each. */
 export function makeForms(): Form[][] {
   const broad = (seed: number, wide: number, tall: number, cells: number[]) =>
-    leafy(8.2, (b) => trunk(b, 4.6, 0.25, 0, 5, 1), {
-      seed,
-      count: 22,
-      at: 5.3,
-      wide,
-      tall,
-      size: 3.5,
-      row: 0,
-      cells,
-    })
+    leafy(
+      8.2,
+      (b) => trunk(b, 4.6, 0.25, 0, 5, 1),
+      { seed, count: 22, at: 5.3, wide, tall, size: 3.5, row: 0, cells },
+      undefined,
+      3.9,
+      0.12,
+    )
   const pine = (seed: number, height: number, wide: number) => {
     const b = new Builder()
     trunk(b, height - 1.2, 0.22, 0, 4, 1)
@@ -305,18 +372,20 @@ export function makeForms(): Form[][] {
     const fixed = b.index.length,
       rnd = random(seed),
       list: Spray[] = []
-    const count = 14
+    const count = 19
     for (let i = 0; i < count; i++) {
       const t = i / (count - 1),
         a = i * 2.399,
-        r = wide * Math.sin(Math.PI * (0.16 + t * 0.76))
+        r = wide * Math.sin(Math.PI * (0.16 + t * 0.76)),
+        // Plumes stand out and draw in, so the outline is ragged rather than turned on a lathe.
+        out = r * (0.24 + rnd() * 0.56)
       list.push({
-        p: [Math.cos(a) * r * 0.32, 1.7 + t * (height - 2.6), Math.sin(a) * r * 0.32],
-        size: r * 2.6 + 0.5,
+        p: [Math.cos(a) * out, 1.7 + t * (height - 2.6) + (rnd() - 0.5) * 0.5, Math.sin(a) * out],
+        size: (r * 1.8 + 0.55) * (0.82 + rnd() * 0.36),
         cell: [4 + Math.floor(rnd() * 4), 1],
         n: unit(Math.cos(a), 0.4 + t * 0.4, Math.sin(a)),
-        shade: 0.5 + 0.5 * Math.min(1, t * 0.8 + rnd() * 0.35),
-        roll: (rnd() - 0.5) * 0.24,
+        shade: 0.46 + 0.54 * Math.min(1, t * 0.6 + rnd() * 0.55),
+        roll: (rnd() - 0.5) * 0.34,
         flip: rnd() < 0.5,
       })
     }
@@ -325,16 +394,14 @@ export function makeForms(): Form[][] {
     return finish(b, height, fixed, count, [1, 0.75, 0.6, 0.35, 0.2])
   }
   const blossom = (seed: number, cells: number[]) =>
-    leafy(6.6, (b) => trunk(b, 3.4, 0.19, 0, 4, 1), {
-      seed,
-      count: 18,
-      at: 4.3,
-      wide: 2.7,
-      tall: 2.1,
-      size: 2.8,
-      row: 2,
-      cells,
-    })
+    leafy(
+      6.6,
+      (b) => trunk(b, 3.4, 0.19, 0, 4, 1),
+      { seed, count: 18, at: 4.3, wide: 2.7, tall: 2.1, size: 2.8, row: 2, cells },
+      undefined,
+      2.9,
+      0.09,
+    )
   const scrub = (seed: number, wide: number) =>
     leafy(
       2.2,

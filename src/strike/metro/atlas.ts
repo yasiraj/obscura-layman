@@ -1,5 +1,6 @@
 /** The ten cities of the Meridian Compact. Coordinates in metres, north toward -Z. */
 import type { City, Paths } from '../contract'
+import type { ObstacleTest } from './lowFlight'
 export const cities = [
   {
     id: 'caldera',
@@ -126,4 +127,9 @@ export type MetroPlan = {
   plaza: Point & { y: number }
   lots: Lot[]
 }
-export type MetroCity = City & { plan: MetroPlan }
+export type MetroCity = City & {
+  plan: MetroPlan
+  /** Room for a rescue scene without displacing vessels already at sea. */
+  rescueClear(x: number, z: number): boolean
+  obstacle: ObstacleTest
+}

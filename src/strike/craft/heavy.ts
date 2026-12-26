@@ -17,6 +17,7 @@ import {
   type Part,
 } from './kit'
 import type { Style } from './rig'
+import { signals } from './road-detail'
 import { blueprint, rimArt, roll, wheel } from './road'
 import type { Data, P2, P3, Pen } from './sheet'
 
@@ -128,7 +129,7 @@ export function truck(): Style {
   const L = 8.3,
     E = L / 2,
     H = 3.42
-  const { sheet, add } = blueprint(L + 0.1, H, 1.3)
+  const { sheet, add } = blueprint(L + 0.1, H, 1.3, 1024, 0.5, 0.04)
   const box0 = -E + 2.12
   add('left', (p) => {
     p.rect(-9, -1, 9, 5, { c: '#fff', d: [0.5, 0.65, 1] })
@@ -191,6 +192,29 @@ export function truck(): Style {
       [-E + 1.55, 2.52],
       [-E + 1.55, 1.72],
     ])
+    p.path(
+      [
+        [-E + 0.58, 2.18],
+        [-E + 0.72, 2.5],
+        [-E + 1.53, 2.5],
+        [-E + 1.53, 2.18],
+      ],
+      { c: '#3d5668', d: GLASS },
+    )
+    p.path(
+      [
+        [-E + 0.4, 1.68],
+        [-E + 1.59, 1.68],
+      ],
+      { c: '#d0d5d8', w: 0.035, open: true, d: [0.75, 0.6, 0] },
+    )
+    p.path(
+      [
+        [-E + 0.1, 1.3],
+        [-E + 1.94, 1.3],
+      ],
+      { c: '#20262a', w: 0.09, open: true },
+    )
     seam(p, [
       [-E + 0.36, 0.98],
       [-E + 0.36, 1.68],
@@ -223,6 +247,15 @@ export function truck(): Style {
       [0.94, 2.5],
       [1.0, 1.68],
     ])
+    p.path(
+      [
+        [-0.97, 2.14],
+        [-0.93, 2.47],
+        [0.93, 2.47],
+        [0.97, 2.14],
+      ],
+      { c: '#3d5668', d: GLASS },
+    )
     p.rect(-0.75, 1.72, -0.2, 2.1, { c: '#0c0f10', d: GLASS }, 0.08)
     p.rect(0.25, 1.72, 0.8, 2.1, { c: '#0c0f10', d: GLASS }, 0.08)
     for (const x of [-0.7, 0.1])
@@ -233,6 +266,7 @@ export function truck(): Style {
         ],
         { c: '#070808', w: 0.022, open: true },
       )
+    p.rect(-0.82, 1.04, 0.82, 1.5, { c: '#cfd4d6', d: [0.8, 0.6, 0], w: 0.07 }, 0.06)
     p.rect(-0.82, 1.04, 0.82, 1.5, { c: '#101112', d: [0.25, 1, 0] }, 0.06)
     for (let i = 0; i < 5; i++)
       p.rect(-0.78, 1.08 + i * 0.085, 0.78, 1.115 + i * 0.085, { c: '#34383a', d: [0.8, 0.8, 0] })
@@ -262,8 +296,20 @@ export function truck(): Style {
     for (const q of [-1, 1])
       for (const y of [1.3, 2.0, 2.7, 3.15])
         p.rect(q * 0.95, y, q * 1.2, y + 0.06, { c: '#6b6e6f', d: [0.9, 0.7, 0] })
+    // Reflective hazard strip along the sill of the doors.
+    p.rect(-1.2, 0.93, 1.2, 1.09, { c: '#e8c12a', d: [0.55, 0.45, 0] })
+    for (let x = -1.2; x < 1.15; x += 0.26)
+      p.path(
+        [
+          [x, 0.93],
+          [x + 0.13, 0.93],
+          [x + 0.22, 1.09],
+          [x + 0.09, 1.09],
+        ],
+        { c: '#b3231a' },
+      )
     p.blotch(40, -1.2, 1, 1.2, 3.3, [0.1, 0.5], ['#5c5142'], 0.22)
-    mud(p, 2, 0.5)
+    mud(p, 2, 0.4)
   })
   add('wheel', rimArt(3))
   const k = new Kit(sheet)
@@ -300,10 +346,26 @@ export function truck(): Style {
       0.73,
       -E + 0.015,
     ])
-    k.add(box(0.1, 0.12, 0.05, 0.02), { c: '#e08a22', rough: 0.2, lamp: 5, part: cab }, [
-      q * 1.1,
+    k.add(box(0.12, 0.14, 0.05, 0.02), { c: '#e6a42c', rough: 0.2, lamp: q > 0 ? 5 : 3, part: cab }, [
+      q * 1.11,
+      0.73,
+      -E + 0.01,
+    ])
+    k.add(bare(0.48, 0.27, 0.02), { c: '#c6cbce', rough: 0.22, metal: 0.8, part: cab }, [
+      q * 0.82,
       0.73,
       -E + 0.02,
+    ])
+    // Side repeaters on the doors, and the step below them.
+    k.add(bare(0.02, 0.07, 0.16), { c: '#e6a42c', rough: 0.2, lamp: q > 0 ? 5 : 3, part: cab }, [
+      q * 1.165,
+      1.16,
+      -E + 0.62,
+    ])
+    k.add(bare(0.14, 0.06, 0.4), { c: '#8f9497', rough: 0.45, metal: 0.6, part: cab }, [
+      q * 1.14,
+      0.6,
+      -E + 0.56,
     ])
     k.add(box(0.12, 0.46, 0.18, 0.04), { c: '#17191a', rough: 0.6, part: cab }, [q * 1.38, 2.12, -E + 0.42])
     k.add(bare(0.1, 0.4, 0.01), { c: '#4e5a62', rough: 0.05, metal: 0.6, part: cab }, [
@@ -326,9 +388,25 @@ export function truck(): Style {
     )
   }
   k.add(box(0.5, 0.12, 0.012, 0.003), { c: '#d8d8d0', rough: 0.5, part: cab }, [0, 0.6, -E + 0.012])
+  k.add(bare(2.2, 0.045, 0.03), { c: '#c6cbce', rough: 0.22, metal: 0.8, part: cab }, [0, 0.875, -E + 0.03])
+  // Sun visor over the screen, and the row of marker lamps over that.
+  k.add(box(2.12, 0.075, 0.26, 0.02), { c: '#202427', rough: 0.4, metal: 0.3, part: cab }, [0, 2.6, -E + 0.3])
+  for (const x of [-0.82, -0.2, 0, 0.2, 0.82])
+    k.add(bare(0.1, 0.055, 0.07), { c: '#e6a42c', rough: 0.2, lamp: 1, part: cab }, [x, 2.66, -E + 0.2])
   mudguard(k, 1.03, -E + 1.28, R, 0.34, { c: '#1c1e1f', rough: 0.8 })
   mudguard(k, 0.89, E - 1.95, R, 0.62, { c: '#1c1e1f', rough: 0.8 })
   k.add(box(2.48, 2.44, E - box0, 0.04), { rough: 0.5, metal: 0.25, view: 'auto' }, [0, 2.12, (box0 + E) / 2])
+  // A stripe in the fleet colour, bright rails and corner posts, and amber markers along the bottom.
+  const alloy: Look = { c: '#b7bcbf', rough: 0.38, metal: 0.75, mirror: true }
+  k.add(bare(0.012, 0.3, E - box0 - 0.14), { rough: 0.36, metal: 0.2, tint: true, mirror: true }, [
+    1.243,
+    1.3,
+    (box0 + E) / 2,
+  ])
+  for (const y of [0.945, 3.315]) k.add(bare(0.04, 0.09, E - box0), alloy, [1.236, y, (box0 + E) / 2])
+  for (const z of [box0 + 0.04, E - 0.035]) k.add(bare(0.075, 2.42, 0.075), alloy, [1.215, 2.12, z])
+  for (const z of [box0 + 0.25, (box0 + E) / 2, E - 0.3])
+    k.add(bare(0.025, 0.06, 0.13), { c: '#e6a42c', rough: 0.2, lamp: 1, mirror: true }, [1.262, 0.945, z])
   // Ladder frame, tank, air tanks, side guards, rear bumper and lamps.
   k.add(bare(0.09, 0.24, L - 0.9), { ...frame, mirror: true }, [0.42, 0.78, 0.3])
   k.add(
@@ -361,7 +439,14 @@ export function truck(): Style {
     k.add(bare(0.03, 0.09, 1.5), { c: '#9b9e9e', rough: 0.5, metal: 0.5, mirror: true }, [1.17, y, 0.6])
   k.add(box(2.3, 0.12, 0.1, 0.02), { c: '#9b9e9e', rough: 0.5, metal: 0.4 }, [0, 0.55, E - 0.1])
   for (const q of [-1, 1]) {
-    k.add(box(0.4, 0.13, 0.05, 0.015), { c: '#a4120e', rough: 0.25, lamp: 2 }, [q * 0.9, 0.72, E - 0.06])
+    k.add(box(0.4, 0.13, 0.05, 0.015), { c: '#96100c', rough: 0.25, lamp: 2 }, [q * 0.9, 0.72, E - 0.06])
+    k.add(bare(0.15, 0.13, 0.05), { c: '#e6a42c', rough: 0.25, lamp: q > 0 ? 5 : 3 }, [
+      q * 1.18,
+      0.72,
+      E - 0.06,
+    ])
+    k.add(bare(0.14, 0.13, 0.05), { c: '#8a0e0a', rough: 0.25, lamp: 2 }, [q * 0.62, 0.72, E - 0.06])
+    k.add(bare(0.2, 0.05, 0.03), { c: '#8a0e0a', rough: 0.25, lamp: 2 }, [q * 1.0, 3.3, E - 0.01])
     k.add(
       plate(
         [
@@ -382,10 +467,11 @@ export function truck(): Style {
     skin: sheet.textures(),
     half: [1.27, 1.72, E],
     ground: true,
+    road: true,
     parts,
-    dirt: [0.16, 0.9, 1.2, 0.9],
+    dirt: [0.13, 0.24, 1.2, 0.9],
     bump: 1,
-    animate: roll(R, ids, parts),
+    animate: signals(roll(R, ids, parts)),
   }
 }
 

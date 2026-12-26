@@ -8,7 +8,8 @@ import type { MetroCity } from '../metro/atlas'
 import { random } from '../util'
 
 export type Kind = 'intro' | 'turn' | 'win' | 'loss'
-export type ShotName = 'arrival' | 'landmark' | 'warden' | 'street' | 'subject' | 'retreat' | 'vigil'
+export type ShotName =
+  'arrival' | 'landmark' | 'warden' | 'street' | 'subject' | 'retreat' | 'vigil' | 'waterline' | 'hoist'
 export type Shot = {
   name: ShotName
   seconds: number
@@ -150,7 +151,18 @@ function street(world: MetroCity, at: T.Vector3) {
 export function makeShots(s: Scene): Shot[] {
   const variants = base[s.kind]
   const rnd = random((s.seed * 31 + s.number * 977 + s.kind.length) >>> 0)
-  const list = variants[Math.abs(s.number) % variants.length]
+  const list: [ShotName, number][] =
+    s.kind === 'win' && s.subject?.id?.startsWith('m-swimmer-')
+      ? [
+          ['waterline', 3.9],
+          ['retreat', 4.3],
+        ]
+      : s.kind === 'turn' && s.subject?.id?.startsWith('m-winch-pad-')
+        ? [
+            ['hoist', 4.1],
+            ['subject', 3.6],
+          ]
+        : variants[Math.abs(s.number) % variants.length]
   const focus = s.focus.clone()
   const plaza = s.world.plan?.plaza
   const landmark = plaza ? new T.Vector3(plaza.x, plaza.y, plaza.z) : focus.clone()
@@ -193,6 +205,24 @@ export function makeShots(s: Scene): Shot[] {
             around(eye, focus, angle, lerp(72, 38, k), lerp(7, 12, k))
             look.copy(focus).setY(focus.y + 3)
             return 38
+          })
+        case 'waterline':
+          return make(0.25, 50, (u, eye, look) => {
+            const k = glide(u),
+              c = subject()
+            around(eye, c, angle + turn * 0.53 * k, lerp(6.2, 8.1, k), lerp(1.9, 3.35, k))
+            look.copy(c)
+            look.y += 0.33
+            return 36
+          })
+        case 'hoist':
+          return make(0.35, 84, (u, eye, look) => {
+            const k = glide(u),
+              c = subject()
+            around(eye, c, angle + turn * 0.49 * k, lerp(17, 11, k), lerp(12, 6, k))
+            look.copy(c)
+            look.y += lerp(2, 0.5, k)
+            return 42
           })
         case 'subject':
           return make(1, 220, (u, eye, look) => {
@@ -251,8 +281,9 @@ export function makeShots(s: Scene): Shot[] {
         }
       }
     }
-    const low = name === 'street' || name === 'subject'
-    const preferred = low && road !== null ? road : start
+    const low = name === 'street' || name === 'subject' || name === 'waterline' || name === 'hoist'
+    const preferred =
+      name === 'waterline' ? (s.subject?.heading ?? start) - turn * 0.11 : low && road !== null ? road : start
     const offsets = low && road !== null ? [0.16, Math.PI - 0.16, -0.16, Math.PI + 0.16] : [0]
     for (let i = 1; i < 8; i++) offsets.push((i / 8) * Math.PI * 2)
     const eye = new T.Vector3(),
@@ -269,7 +300,7 @@ export function makeShots(s: Scene): Shot[] {
       if (cost < score) ((score = cost), (shot = candidate))
       if (!cost) break
     }
-    const room = low ? 3 : name === 'warden' ? 8 : 16
+    const room = name === 'waterline' ? 1.5 : low ? 3 : name === 'warden' ? 8 : 16
     const lift = clearance(
       Array.from({ length: STEPS + 1 }, (_, i) => {
         shot.pose(i / STEPS, eye, look)

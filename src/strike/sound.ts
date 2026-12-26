@@ -1,6 +1,7 @@
 /** All game audio. Everything except the radio voices is synthesized here, including the score. */
-import type { Cue, RadioLine, Sound } from './contract'
+import type { Cue, Nearby, RadioLine, Sound } from './contract'
 import { bytes } from './bytes'
+import { makeKiteVoice, makeStreet, type Kit } from './soundscape'
 import { clamp } from './util'
 
 const files = Object.fromEntries(
@@ -378,6 +379,17 @@ export function makeSynth(ctx: BaseAudioContext) {
     samWarning: [0.45, 0.5, 0],
     bombAway: [0.12, 1, 0.1],
   }
+  // Kite 6 and the street pass through their own gates, which dip under beeps and speech.
+  const clear = [gain(1, bed), gain(1, outdoors)] as const
+  const talk = [gain(1, clear[0]), gain(1, clear[1])] as const
+  const dip = (gates: readonly GainNode[], low: number, from: number, until: number) => {
+    for (const { gain } of gates) {
+      gain.cancelScheduledValues(from)
+      gain.setTargetAtTime(low, from, 0.012)
+      gain.setTargetAtTime(1, until, 0.18)
+    }
+  }
+  const BEEPS = new Set<Cue>(['click', 'lock', 'locked', 'evidence', 'samWarning'])
   const last = {} as Record<Cue, number>
   const ends = {} as Record<Cue, number[]>
   for (const k of Object.keys(rules) as Cue[]) {
@@ -401,6 +413,7 @@ export function makeSynth(ctx: BaseAudioContext) {
     p.connect(hits)
     if (echo) p.connect(gain(echo, outdoors))
     players[name](t, out)
+    if (BEEPS.has(name)) dip(clear, 0.4, t, t + length)
     return true
   }
 
@@ -417,7 +430,7 @@ export function makeSynth(ctx: BaseAudioContext) {
 
   // Engines run continuously and are only re-tuned.
   type Tune = (throttle: number, speed: number, t: number) => void
-  const machine = {} as Record<Exclude<Machine, 'none'>, { level: GainNode; tune: Tune }>
+  const machine = {} as Record<Exclude<Machine, 'none' | 'kite'>, { level: GainNode; tune: Tune }>
   const startEngines = () => {
     {
       const level = gain(0, bed)
@@ -489,14 +502,31 @@ export function makeSynth(ctx: BaseAudioContext) {
     }
   }
   startEngines()
-  const engineState = { kind: 'none' as Machine, throttle: -1, speed: -1, at: -1 }
-  const engine = (kind: Machine, throttle: number, speed: number, t = ctx.currentTime) => {
+
+  // Kite 6 and the street are built on first use, so the other flights pay nothing for them.
+  const kit: Kit = { ctx, gain, filter, loop, sway, white, pink, brown }
+  let kite: ReturnType<typeof makeKiteVoice> | null = null
+  let street: ReturnType<typeof makeStreet> | null = null
+
+  const LEVEL = { jet: 0.42, drone: 0.3, kite: 0.49 }
+  const engineState = { kind: 'none' as Machine, onboard: false, throttle: -1, speed: -1, at: -1 }
+  const engine = (kind: Machine, throttle: number, speed: number, t = ctx.currentTime, onboard = false) => {
     const e = engineState
-    if (kind !== e.kind) {
-      for (const k of ['jet', 'drone'] as const)
-        machine[k].level.gain.setTargetAtTime(k === kind ? (k === 'jet' ? 0.42 : 0.3) : 0, t, 0.35)
+    if (kind === 'kite') kite ??= makeKiteVoice(kit, ...talk)
+    const moved = kind === 'kite' && onboard !== e.onboard
+    if (kind !== e.kind || moved) {
+      const swap = kind === 'kite' || e.kind === 'kite'
+      for (const [k, level] of [
+        ['jet', machine.jet.level],
+        ['drone', machine.drone.level],
+        ['kite', kite?.level],
+      ] as const)
+        // To and from Kite 6 the newcomer rises faster than the other fades, so the change has no hole in it.
+        level?.gain.setTargetAtTime(k === kind ? LEVEL[k] : 0, t, k === kind && swap ? 0.16 : 0.35)
       e.kind = kind
-      e.at = -1
+      e.onboard = onboard
+      // Whatever was last heard, the new voice or view has to be tuned now.
+      e.at = e.throttle = -1
     }
     // Called every frame, but the parameters only need about 15 updates a second.
     if (
@@ -508,19 +538,36 @@ export function makeSynth(ctx: BaseAudioContext) {
     e.at = t
     e.throttle = throttle
     e.speed = speed
-    machine[kind].tune(clamp(throttle), Math.max(0, speed), t)
+    if (kind === 'kite') kite!.tune(clamp(throttle), Math.max(0, speed), t, onboard)
+    else machine[kind].tune(clamp(throttle), Math.max(0, speed), t)
+  }
+  /** Street, water and night around a low camera. Silent again shortly after the last call. */
+  const nearby = (scene: Nearby | null, t = ctx.currentTime) => {
+    if (!scene) return street?.stop(t)
+    street ??= makeStreet(kit, ...talk)
+    const close = street.update(scene, t)
+    if (engineState.kind === 'kite') kite!.near(close, t)
+    const dark = clamp(scene.night ?? 0)
+    if (dark !== night) {
+      night = dark
+      murmur.gain.setTargetAtTime(1 - 0.65 * night, t, 0.8)
+    }
   }
 
   // Ambience beds with a few slow oscillators so they never sit still.
   const place = {} as Record<Exclude<Place, 'none'>, GainNode>
+  /** The voices of the city, which mostly go home at night. */
+  const murmur = gain(1)
+  let night = 0
   {
     const city = (place.city = gain(0, bed))
     loop(brown, gain(0.5, filter('lowpass', 240, 0.5, city)))
-    const crowd = gain(0.17, filter('bandpass', 520, 1.1, city))
+    murmur.connect(city)
+    const crowd = gain(0.17, filter('bandpass', 520, 1.1, murmur))
     loop(pink, crowd)
     sway(0.31, 0.05, crowd.gain)
     sway(1.7, 0.03, crowd.gain)
-    const crowd2 = gain(0.08, filter('bandpass', 1350, 1.6, city))
+    const crowd2 = gain(0.08, filter('bandpass', 1350, 1.6, murmur))
     loop(pink, crowd2, 1.3)
     sway(0.47, 0.035, crowd2.gain)
     sway(2.6, 0.02, crowd2.gain)
@@ -554,8 +601,12 @@ export function makeSynth(ctx: BaseAudioContext) {
   let nowPlace: Place = 'none'
   let nextSpot = 1
   const ambience = (kind: Place, t = ctx.currentTime) => {
+    // A new sky or a new flight: the street says again whether it is night.
+    night = 0
+    murmur.gain.setTargetAtTime(1, t, 0.8)
     if (kind === nowPlace) return
     nowPlace = kind
+    if (kind === 'none') street?.stop(t)
     for (const k of ['city', 'sea', 'storm'] as const)
       place[k].gain.setTargetAtTime(k === kind ? 0.42 : 0, t, 0.8)
     nextSpot = t + 1
@@ -568,15 +619,16 @@ export function makeSynth(ctx: BaseAudioContext) {
     p.connect(place[nowPlace])
     p.connect(gain(0.5, outdoors))
     if (nowPlace === 'city') {
-      if (Math.random() < 0.6) {
-        const f = 300 + Math.random() * 160
-        const soft = filter('lowpass', 800, 0.7, p)
-        for (let i = 0; i <= Math.random() * 2; i++) {
-          beep('sawtooth', f, t + i * 0.28, 0.2, 0.11, soft)
-          beep('sawtooth', f * 1.26, t + i * 0.28, 0.2, 0.09, soft)
-        }
-      } else [523, 1251, 2093].forEach((f, i) => tone('sine', f, t, 2.2 - i * 0.6, 0.1 / (i + 1), p))
-      return 3 + Math.random() * 6
+      const roll = Math.random()
+      // A horn every few minutes, far off; now and then a harbour bell; mostly nothing at all.
+      if (roll < 0.1 && night < 0.5) {
+        const f = 300 + Math.random() * 120
+        const far = filter('lowpass', 620, 0.6, p)
+        tone('sawtooth', f, t, 0.5, 0.06, far, f, 0.05)
+        tone('sawtooth', f * 1.26, t, 0.5, 0.045, far, f * 1.26, 0.05)
+      } else if (roll < 0.35)
+        [523, 1251, 2093].forEach((f, i) => tone('sine', f, t, 2.2 - i * 0.6, 0.06 / (i + 1), p))
+      return 7 + Math.random() * 12
     }
     if (nowPlace === 'sea') {
       const f = 900 + Math.random() * 350
@@ -784,6 +836,7 @@ export function makeSynth(ctx: BaseAudioContext) {
       g.setTargetAtTime(low, start, 0.06)
       g.setTargetAtTime(1, end + 0.05, 0.35)
     }
+    dip(talk, 0.6, start, end + 0.05)
     const stop = () => {
       const now = ctx.currentTime
       gate.gain.setTargetAtTime(0, now, 0.012)
@@ -793,18 +846,23 @@ export function makeSynth(ctx: BaseAudioContext) {
         g.cancelScheduledValues(now)
         g.setTargetAtTime(1, now, 0.35)
       }
+      dip(talk, 1, now, now)
     }
     return { source: static_, stop }
   }
   const levels = { master: 0.8, voice: 1, music: 0.6, effects: 0.9 }
   const volume = (kind: Kind, value: number, t = ctx.currentTime) =>
     (kind === 'master' ? master : bus[kind]).gain.setTargetAtTime(levels[kind] * clamp(value) ** 1.5, t, 0.03)
-  return { cue, engine, ambience, music, schedule, speak, volume }
+  return { cue, engine, nearby, ambience, music, schedule, speak, volume }
 }
 
 export type StrikeSound = Sound & {
   /** Fires when a queued line really starts, so its caption can match the voice. */
   onSpeak: ((line: RadioLine, seconds: number) => void) | null
+  /** Decode the next call while the camera is moving to its first shot. */
+  prepare?(line: RadioLine): void
+  /** Withdraw instructions waiting for airtime when the task has already changed. */
+  discardPending?(...ids: string[]): void
   /** Freezes every sound, speech included, while the game is paused. */
   pause(on: boolean): void
   /** Drops queued and current speech; its promises resolve at once. */
@@ -834,6 +892,10 @@ export function makeSound(): StrikeSound {
         .then((b) => c.decodeAudioData(b))
         .catch(() => null)
       cache.set(id, p)
+      // Offline playback is normal. A transient read failure should not mute a later retry.
+      void p.then((words) => {
+        if (!words && cache.get(id) === p) cache.delete(id)
+      })
       if (cache.size > 16) cache.delete(cache.keys().next().value!)
     }
     return p
@@ -866,12 +928,19 @@ export function makeSound(): StrikeSound {
       }
     })
   const pump = async () => {
-    if (current || gone) return
+    if (current || gone || paused) return
     const job = queue.shift()
     if (!job) return
     current = job
     let seconds = 0.9 + job.line.text.length * 0.058
     const words = ctx ? await load(job.line.id) : null
+    // The file can finish decoding while the audio context is suspended.
+    // Leave the job intact for resume, including its caption and completion promise.
+    if (current === job && paused) {
+      current = null
+      queue.unshift(job)
+      return
+    }
     // hush() may have ended this job while its file was decoding
     if (current === job) {
       if (words) seconds = words.duration
@@ -917,6 +986,20 @@ export function makeSound(): StrikeSound {
     cue(name, volume, pan) {
       if (ctx?.state === 'running') synth!.cue(name, volume, pan)
     },
+    prepare(line) {
+      if (ctx && !gone) void load(line.id)
+    },
+    discardPending(...ids) {
+      for (let i = queue.length - 1; i >= 0; i--)
+        if (ids.includes(queue[i].line.id)) queue.splice(i, 1)[0].finish()
+      // A line requested just before the objective changed may still be decoding.
+      // Never cut the one already on air.
+      if (current && !stopCurrent && ids.includes(current.line.id)) {
+        current.finish()
+        current = null
+        void pump()
+      }
+    },
     say(line) {
       if (gone) return Promise.resolve()
       const same = current?.line.id === line.id ? current : queue.find((j) => j.line.id === line.id)
@@ -939,8 +1022,13 @@ export function makeSound(): StrikeSound {
       void pump()
       return done
     },
-    engine(kind, throttle, speed) {
-      if (ctx?.state === 'running') synth!.engine(kind, throttle, speed)
+    engine(kind, throttle, speed, onboard) {
+      // Silence is taken at any time: quitting from the pause menu asks while the context is still resuming.
+      if (ctx?.state === 'running' || kind === 'none')
+        synth?.engine(kind, throttle, speed, ctx!.currentTime, onboard)
+    },
+    nearby(scene) {
+      if (ctx?.state === 'running' || !scene) synth?.nearby(scene)
     },
     ambience(kind) {
       wants.place = kind
@@ -957,7 +1045,12 @@ export function makeSound(): StrikeSound {
     pause(on) {
       paused = on
       if (on) void ctx?.suspend().catch(() => {})
-      else wake()
+      else if (ctx && ctx.state !== 'running' && !gone)
+        void ctx
+          .resume()
+          .catch(() => {})
+          .then(pump)
+      else void pump()
     },
     hush() {
       for (const j of queue.splice(0)) j.finish()

@@ -83,6 +83,7 @@ function mason() {
 
 export function makeBridges(plan: Layout) {
   const root = new T.Group()
+  const spans: number[] = []
   root.name = 'bridges'
   const style = styles[plan.spec.id],
     stone = new T.Color(paints[style][0]),
@@ -96,6 +97,10 @@ export function makeBridges(plan: Layout) {
   })
   plan.bridges.forEach((o: Bridge) => {
     const k = mason()
+    function spanAbove(p: number[], q: number[], w: number, h: number, c: T.Color) {
+      k.beam(p, q, w, h, c)
+      spans.push(p[0], p[1], p[2], q[0], q[1], q[2], Math.max(w / 2, h))
+    }
     const ux = (o.bx - o.ax) / o.length,
       uz = (o.bz - o.az) / o.length,
       half = o.half - 0.6
@@ -162,9 +167,9 @@ export function makeBridges(plan: Layout) {
           const s = (o.length * i) / bays,
             t = (o.length * (i + 1)) / bays,
             high = (v: number) => 1.4 + 6.5 * Math.min(1, 4 * Math.sin(Math.PI * (v / o.length)))
-          k.beam(at(s, side * half, high(s)), at(t, side * half, high(t)), 0.6, 0.6, accent)
-          k.beam(at(s, side * half, 0.2), at(s, side * half, high(s)), 0.4, 0.4, accent)
-          k.beam(at(s, side * half, 0.2), at(t, side * half, high(t)), 0.35, 0.35, accent)
+          spanAbove(at(s, side * half, high(s)), at(t, side * half, high(t)), 0.6, 0.6, accent)
+          spanAbove(at(s, side * half, 0.2), at(s, side * half, high(s)), 0.4, 0.4, accent)
+          spanAbove(at(s, side * half, 0.2), at(t, side * half, high(t)), 0.35, 0.35, accent)
         }
       }
     if (style === 'gorge') {
@@ -190,15 +195,15 @@ export function makeBridges(plan: Layout) {
         for (const side of [-1, 1]) {
           const p = at(s, side * (half + 1.2)),
             foot = Math.min(plan.ground(p[0], p[2]) - 1, -4)
-          k.beam([p[0], p[1] + height, p[2]], [p[0] + 0.01, foot, p[2]], 2.4, 2.8, accent)
+          spanAbove([p[0], p[1] + height, p[2]], [p[0] + 0.01, foot, p[2]], 2.4, 2.8, accent)
         }
         for (const h of [height, height * 0.6, -1.4])
-          k.beam(at(s, -half - 1.2, h), at(s, half + 1.2, h), 1.4, 1.8, accent)
+          spanAbove(at(s, -half - 1.2, h), at(s, half + 1.2, h), 1.4, 1.8, accent)
         if (style === 'stayed')
           for (const side of [-1, 1])
             for (let i = 1; i <= 7; i++)
               for (const way of [-1, 1])
-                k.beam(
+                spanAbove(
                   at(s, side * (half + 1), height - i * 1.6),
                   at(s + way * i * (o.length * 0.062), side * half, 0.6),
                   0.22,
@@ -220,8 +225,8 @@ export function makeBridges(plan: Layout) {
           for (let i = 0; i < links; i++) {
             const s = (o.length * i) / links,
               t = (o.length * (i + 1)) / links
-            k.beam(at(s, off, cable(s)), at(t, off, cable(t)), 0.55, 0.55, accent)
-            if (i) k.beam(at(s, off, cable(s)), at(s, off, 0.2), 0.18, 0.18, stone)
+            spanAbove(at(s, off, cable(s)), at(t, off, cable(t)), 0.55, 0.55, accent)
+            if (i) spanAbove(at(s, off, cable(s)), at(s, off, 0.2), 0.18, 0.18, stone)
           }
         }
     }
@@ -232,6 +237,7 @@ export function makeBridges(plan: Layout) {
   })
   return {
     root,
+    spans,
     dispose() {
       for (const o of root.children) (o as T.Mesh).geometry.dispose()
       material.dispose()

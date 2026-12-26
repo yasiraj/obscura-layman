@@ -4,7 +4,19 @@
  */
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
-import { kerbRoom, LANE, makeChassis, makeVehicle, type Vehicle } from '../driving'
+import {
+  cover,
+  untie,
+  FEET,
+  kerbRoom,
+  LANE,
+  makeChassis,
+  makeVehicle,
+  overlaps,
+  STRIDE,
+  type Vehicle,
+  type Walker,
+} from '../driving'
 import type { CraftName } from '../contract'
 import type { MetroCity } from '../metro/atlas'
 import type { Stage, Unit } from '../stage'
@@ -68,6 +80,8 @@ const titles: Partial<Record<CraftName, [string, number]>> = {
 /** Metres between samples of the baked lane */
 const DS = 1
 const STEP = 1 / 60
+/** Metres short of a wreck that leave room to swing out round it */
+const SWING = 9
 
 type Lane = {
   x: Float64Array
@@ -193,8 +207,10 @@ type Car = {
   /** Passing something: where it is along the lane, how long it is and which way round */
   pass: { s: number; long: number; side: number } | null
   stuck: number
-  /** Seconds left of squeezing through, when nothing else has worked */
-  squeeze: number
+  /** Metres of the lane ahead that nothing is standing in */
+  clear: number
+  /** Too close to a wreck to swing round it: how far back it may go now, as a place along the lane */
+  back: number | null
   dive: number
   diveRate: number
   lean: number
@@ -412,7 +428,7 @@ function dress(units: Unit[], kind: Themed) {
 export function makeConvoy(
   stage: Stage<MetroCity>,
   route: T.Vector3[],
-  options: { seed: number; kind: ConvoyKind; speed: number; count: number },
+  options: { seed: number; kind: ConvoyKind; speed: number; count: number; traffic?: number },
 ) {
   const world = stage.world
   const speed = clamp(options.speed || 10, 3, 22)
@@ -455,99 +471,383 @@ export function makeConvoy(
       side: 0,
       pass: null,
       stuck: 0,
-      squeeze: 0,
+      clear: Infinity,
+      back: null,
       dive: 0,
       diveRate: 0,
       lean: 0,
       leanRate: 0,
     }
   })
-  const traffic = makeTraffic(stage, { seed: options.seed, route, others: cars.map((c) => c.ghost) })
-  makeStreetLife(stage, { seed: options.seed, route })
-
-  /** Junctions on the way, and how far along the lane each is */
-  const crossings = world.roads.nodes.flatMap((n, node) => {
-    if ((world.roads.links[node]?.length ?? 0) < 3) return []
-    let best = 14 ** 2,
-      at = -1
-    for (let i = 0; i < lane.x.length; i += 2) {
-      const d = (lane.x[i] - n.x) ** 2 + (lane.z[i] - n.z) ** 2
-      if (d < best) ((best = d), (at = (i / (lane.x.length - 1)) * lane.length))
-    }
-    return at < 0 ? [] : [{ node, s: at }]
-  })
+  // The route as road nodes; the last point may stop part of the way down a street.
+  const { nodes, links } = world.roads
+  const path = route.map((p) => nodes.findIndex((n) => Math.hypot(n.x - p.x, n.z - p.z) < 0.5))
+  const last = path.length - 1
+  if (last > 0 && path[last] < 0 && path[last - 1] >= 0) {
+    const a = nodes[path[last - 1]],
+      h = Math.atan2(route[last].x - a.x, route[last].z - a.z)
+    path[last] =
+      links[path[last - 1]].find(
+        (j) => Math.abs(angle(Math.atan2(nodes[j].x - a.x, nodes[j].z - a.z) - h)) < 0.02,
+      ) ?? -1
+  }
+  /** Streets where an oncoming car could not get by the widest of the column */
+  const narrow = new Set<string>()
+  const widest = Math.max(0, ...units.map((u) => u.target.half.x))
+  const kerbs = kerbRoom(world.roads, world.parked ?? [])
+  /** Metres from a point to the nearest of the baked lane, roughly */
+  const clear = (x: number, z: number) => {
+    let best = Infinity
+    for (let k = 0; k < lane.x.length; k++) best = Math.min(best, (lane.x[k] - x) ** 2 + (lane.z[k] - z) ** 2)
+    return Math.sqrt(best)
+  }
+  for (let i = 1; units.length && i < path.length; i++) {
+    const a = path[i - 1],
+      b = path[i]
+    if (a < 0 || b < 0) continue
+    const p = nodes[a],
+      q = nodes[b],
+      long = Math.hypot(q.x - p.x, q.z - p.z),
+      ux = (q.x - p.x) / long,
+      uz = (q.z - p.z) / long
+    const free = kerbs[b][links[b].indexOf(a)] ?? Infinity
+    // Where an oncoming lorry would run, checked against the corners the column really cuts.
+    const off = clamp(Math.min(free / 2, free - 1.5), 0.95, LANE)
+    // At a junction the turns are dealt with by who goes when.
+    const from = links[a].length > 2 ? 9 : 0,
+      to = long - (links[b].length > 2 ? 9 : 0)
+    for (let d = from; d <= to; d += 3)
+      if (clear(p.x + ux * d + uz * off, p.z + uz * d - ux * off) < widest + 1.27 + 0.3) {
+        narrow.add(a + '>' + b)
+        break
+      }
+  }
   const alive = (c: Car) => c.unit.target.hp > 0
 
+  /** How far along the lane each node of the route is */
+  const marks = path.map((node) => {
+    if (node < 0) return -1
+    const n = nodes[node]
+    let best = 30 ** 2,
+      at = -1
+    for (let k = 0; k < lane.x.length; k += 2) {
+      const d = (lane.x[k] - n.x) ** 2 + (lane.z[k] - n.z) ** 2
+      if (d < best) ((best = d), (at = (k / (lane.x.length - 1)) * lane.length))
+    }
+    return at
+  })
+  /** The route's streets: which stretch of the lane runs down each, both ways where nobody can pass */
+  const along = new Map<string, { from: number; to: number }>()
+  for (let i = 1; units.length && i < path.length; i++) {
+    const a = path[i - 1],
+      b = path[i]
+    if (a < 0 || b < 0) continue
+    const span = { from: marks[i - 1], to: marks[i] < 0 ? lane.length : marks[i] }
+    along.set(a + '>' + b, span)
+    if (narrow.has(a + '>' + b)) along.set(b + '>' + a, span)
+  }
+
+  // ---- the road the column will need
+
+  /** Half the width of the road kept for it, and metres between the boxes it is made of */
+  const longest = Math.max(0, ...units.map((u) => u.target.half.z)) + 0.35
+  const kept = widest + 0.2,
+    EVERY = 2,
+    CELL = 10
+  const boxes = units.length ? Math.floor(lane.length / EVERY) + 1 : 0
+  const road = new Float64Array(boxes * 3),
+    cells = new Map<number, number[]>()
+  const cell = (x: number, z: number) => Math.floor(x / CELL) * 8192 + Math.floor(z / CELL)
+  for (let i = 0; i < boxes; i++) {
+    const p = spot(lane, i * EVERY, 0),
+      k = cell(p.x, p.z)
+    road.set([p.x, p.z, p.h], i * 3)
+    cells.get(k)?.push(i) ?? cells.set(k, [i])
+  }
+  // At a bend the front and tail of a long truck extend outside the
+  // centreline strip. Reserve the swept vehicle, not just its centre.
+  const reach = new Float32Array(boxes).fill(EVERY / 2)
+  for (let k = 1; k < boxes - 1; k++) {
+    const turn = Math.abs(angle(road[(k + 1) * 3 + 2] - road[(k - 1) * 3 + 2]))
+    if (turn > 0.018) reach[k] = longest
+  }
+  const envelope = Math.hypot(kept, longest)
+  /** The stretch of lane it needs now: behind the last vehicle to well ahead of the first, and a box round it */
+  const need = { from: 1, to: 0, front: 0, pace: speed, west: 0, east: 0, north: 0, south: 0 }
+  /** The other side of the road, kept as well while the column has a wreck to get round there */
+  let detour: { from: number; to: number; side: number } | null = null
+  /** Seconds until the column needs any of the road under this box, looking `until` this far along. */
+  function reaches(x: number, z: number, heading: number, wide: number, long: number, until: number) {
+    let soonest = Infinity
+    const r = Math.hypot(wide, long) + envelope + Math.abs(detour?.side ?? 0)
+    for (let i = Math.floor((x - r) / CELL); i <= Math.floor((x + r) / CELL); i++)
+      for (let j = Math.floor((z - r) / CELL); j <= Math.floor((z + r) / CELL); j++)
+        for (const k of cells.get(i * 8192 + j) ?? []) {
+          const at = k * EVERY
+          if (at < need.from || at > until) continue
+          const eta = Math.max(0, at - need.front) / need.pace
+          if (eta >= soonest) continue
+          const h = road[k * 3 + 2],
+            over = detour && at >= detour.from && at <= detour.to ? detour.side : 0
+          const on = (side: number) =>
+            overlaps(
+              x,
+              z,
+              heading,
+              wide,
+              long,
+              road[k * 3] + Math.cos(h) * side,
+              road[k * 3 + 1] + Math.sin(h) * side,
+              h,
+              kept,
+              reach[k],
+            )
+          if (on(0) || (over && on(over))) soonest = eta
+        }
+    return soonest
+  }
+  /** Seconds until the column needs any of the road under this box; Infinity if not just yet. */
+  function due(x: number, z: number, heading: number, wide: number, long: number) {
+    if (need.to < need.from) return Infinity
+    const r = Math.hypot(wide, long) + envelope + Math.abs(detour?.side ?? 0)
+    if (x < need.west - r || x > need.east + r || z < need.north - r || z > need.south + r) return Infinity
+    return reaches(x, z, heading, wide, long, need.to)
+  }
+  /** Is this box on road the column has still to come along? */
+  const coming = (x: number, z: number, heading: number, wide: number, long: number) =>
+    need.to >= need.from && reaches(x, z, heading, wide, long, lane.length) < Infinity
+  /** Is the street from one node to the next shut to everyone else for now? */
+  function shut(a: number, b: number) {
+    const span = along.get(a + '>' + b)
+    if (!span || need.to < need.from) return false
+    // Route the public away from the escort's lane before they join a long
+    // stretch without an exit. Release each block after the tail passes.
+    return span.to >= need.from - 5
+  }
+  /** Seconds the column has been waiting for something in its way */
+  const waiting = () => cars.reduce((most, c) => (alive(c) ? Math.max(most, c.stuck) : most), 0)
+  function reserve(move: boolean) {
+    const column = cars.filter(alive)
+    need.from = 1
+    need.to = 0
+    if (!column.length) return
+    const lead = column[0],
+      tail = column[column.length - 1]
+    need.from = tail.s - tail.unit.target.half.z - 2
+    need.front = lead.s + lead.unit.target.half.z
+    need.pace = Math.max(lead.speed, speed * 0.85)
+    // Standing still it only keeps what it is on top of; so too when stuck, to let a knot ahead untie itself.
+    need.to = need.front + (move && !done && waiting() < 12 ? need.pace * 14 : 4)
+    need.west = need.north = Infinity
+    need.east = need.south = -Infinity
+    const end = Math.min(boxes - 1, Math.ceil(need.to / EVERY))
+    for (let k = Math.max(0, Math.floor(need.from / EVERY)); k <= end; k++) {
+      need.west = Math.min(need.west, road[k * 3])
+      need.east = Math.max(need.east, road[k * 3])
+      need.north = Math.min(need.north, road[k * 3 + 1])
+      need.south = Math.max(need.south, road[k * 3 + 1])
+    }
+  }
+
+  // Stand the column on its mark first: the civilians are spread round it.
+  let time = 0,
+    travelled = 0,
+    done = false
+  cars.forEach((c) => show(c, STEP))
+  reserve(true)
+  const traffic = makeTraffic(stage, {
+    seed: options.seed,
+    count: options.traffic,
+    route,
+    others: cars.map((c) => c.ghost),
+    shut: units.length ? shut : undefined,
+    due: units.length ? due : undefined,
+    kept: units.length ? coming : undefined,
+  })
+  makeStreetLife(stage, { seed: options.seed, route })
+  // People judge their gap from every vehicle on the street, and hear the column before they see it.
+  const folk = stage.state.people as {
+    mind?(vehicles: Vehicle[]): void
+    column?(way: Lane, members: { s: number; ghost: Vehicle }[], speed: number): void
+  } | null
+  folk?.mind?.(traffic.town.vehicles)
+  if (cars.length) folk?.column?.(lane, cars, speed)
+
   type Block = {
+    /** Metres it can still go, where along the lane that is, and how fast the thing is leaving */
     gap: number
+    stop: number
     lead: number
+    /** Where the thing is along the lane, how long and wide it is that way, and metres right of the lane */
     s: number
     long: number
     side: number
     wide: number
-    thing: 'wreck' | 'car' | 'person'
+    thing: 'wreck' | 'car' | 'person' | 'walker'
+    car?: (typeof traffic.cars)[number]
   }
-  /** The nearest thing standing or moving slowly in the lane ahead */
-  function lookAhead(c: Car): Block | null {
-    const { x: wide, z: long } = c.unit.target.half
-    const reach = 16 + (c.speed * c.speed) / 5
-    const here = spot(lane, c.s, c.side)
-    let best: Block | null = null
-    const consider = (x: number, z: number, w: number, l: number, v: number, thing: Block['thing']) => {
-      const span = reach + long + l
-      if ((x - here.x) ** 2 + (z - here.z) ** 2 > span * span) return
-      for (let d = 0.5; d <= span; d += 1.5) {
-        const s = c.s + d
-        if (s > lane.length) return
-        const px = sample(lane, lane.x, s),
-          pz = sample(lane, lane.z, s)
-        if ((px - x) ** 2 + (pz - z) ** 2 > 36) continue
-        const p = spot(lane, s, 0)
-        const off = (x - p.x) * Math.cos(p.h) + (z - p.z) * Math.sin(p.h)
-        const lateral = off - c.side
-        if (Math.abs(lateral) > wide + w + 0.2) return
-        const at = s + (x - p.x) * Math.sin(p.h) - (z - p.z) * Math.cos(p.h)
-        const gap = at - c.s - long - l
-        // Already alongside is not in front.
-        if (at - c.s < 1 || (best && gap >= best.gap)) return
-        best = { gap, lead: Math.max(0, v), s: at, long: l, side: off, wide: w, thing }
-        return
-      }
+  type Thing = {
+    x: number
+    z: number
+    h: number
+    wide: number
+    long: number
+    speed: number
+    thing: Block['thing']
+    car?: Block['car']
+    /** Road it has taken: x, z, heading, over and over */
+    foot?: Float64Array
+    feet: number
+    /** A circle round all of it */
+    mid: { x: number; z: number; r: number }
+  }
+  const things: Thing[] = []
+  /** Everything that could be met within `reach` metres */
+  function around(c: Car, reach: number) {
+    things.length = 0
+    const here = spot(lane, c.s, c.side),
+      far = reach + 40
+    const add = (t: Omit<Thing, 'mid'>, mid = { x: t.x, z: t.z, r: Math.hypot(t.wide, t.long) }) => {
+      if (Math.abs(mid.x - here.x) < far && Math.abs(mid.z - here.z) < far) things.push({ ...t, mid })
     }
     for (const o of traffic.cars) {
-      // Turned across the lane, its length is what is in the way.
-      const sin = Math.abs(Math.sin(o.heading - here.h)),
-        cos = Math.abs(Math.cos(o.heading - here.h))
-      const w = o.chassis.wide * cos + o.chassis.long * sin,
-        l = o.chassis.long * cos + o.chassis.wide * sin
-      const v = o.speed * Math.cos(o.heading - here.h),
-        kind = o.dead ? 'wreck' : 'car'
-      consider(o.x, o.z, w, l, v, kind)
-      // Crossing or turning: also where it is about to be.
-      if (sin > 0.35 && o.speed > 0.5)
-        for (const t of [0.7, 1.4])
-          consider(
-            o.x + Math.sin(o.heading) * o.speed * t,
-            o.z - Math.cos(o.heading) * o.speed * t,
-            w,
-            l,
-            v,
-            kind,
-          )
+      if (Math.abs(o.x - here.x) > far + 40 || Math.abs(o.z - here.z) > far + 40) continue
+      add(
+        {
+          x: o.x,
+          z: o.z,
+          h: o.heading,
+          wide: o.chassis.wide,
+          long: o.chassis.long,
+          speed: o.speed,
+          thing: o.dead ? 'wreck' : 'car',
+          car: o,
+          foot: o.foot,
+          feet: o.feet,
+        },
+        { x: o.cover[0], z: o.cover[1], r: o.cover[2] },
+      )
     }
     for (const o of cars)
       if (o !== c && !alive(o)) {
         const t = o.unit.target
-        consider(t.position.x, t.position.z, t.half.x, t.half.z, o.speed, 'wreck')
+        add({
+          x: t.position.x,
+          z: t.position.z,
+          h: t.heading,
+          wide: t.half.x,
+          long: t.half.z,
+          speed: o.speed,
+          thing: 'wreck',
+          feet: 0,
+        })
       }
-    for (const p of stage.state.people?.people ?? [])
-      if (!p.hidden && p.mood !== 'down') consider(p.x, p.z, 0.3, 0.3, 0, 'person')
-    return best
+    for (const o of world.parked ?? [])
+      add({ x: o.x, z: o.z, h: o.heading, wide: o.wide, long: o.long, speed: 0, thing: 'wreck', feet: 0 })
+    for (const p of (stage.state.people?.people ?? []) as Walker[]) {
+      if (p.hidden) continue
+      const walking = p.clip === 'walk' || p.clip === 'run' || p.clip === 'limp'
+      // Waiting on each other for this long, a standing one is steered round.
+      const thing = walking || (p.crossing && c.stuck < 10) ? 'walker' : 'person'
+      const one = { x: p.x, z: p.z, h: 0, wide: 0.3, long: 0.3, speed: 0, thing, feet: 0 } as const
+      add(one)
+      // Someone on a crossing: also where they are about to be.
+      if (p.crossing && walking)
+        for (const t of [0.8, 1.6]) {
+          const q = (p.clip === 'run' ? 3.2 : 1.3) * t
+          add({ ...one, x: p.x + Math.sin(p.heading) * q, z: p.z + Math.cos(p.heading) * q })
+        }
+    }
+  }
+  /** Where across the lane it will be `d` metres on, going round whatever it is going round. */
+  function across(c: Car, pass: Car['pass'], d: number) {
+    const s = c.s + d,
+      long = c.unit.target.half.z
+    const goal = pass && s > pass.s - pass.long - long - 16 && s < pass.s + pass.long + long + 3 ? pass.side : 0
+    return c.side + clamp(goal - c.side, -0.4 * d, 0.4 * d)
+  }
+  /** Would its body, stood there, be in this or on road it has taken? */
+  function meets(c: Car, p: { x: number; z: number; h: number }, t: Thing) {
+    const { x: wide, z: long } = c.unit.target.half
+    const w = wide + 0.12,
+      l = long + 0.25
+    if ((p.x - t.mid.x) ** 2 + (p.z - t.mid.z) ** 2 > (Math.hypot(w, l) + t.mid.r) ** 2) return false
+    if (overlaps(p.x, p.z, p.h, w, l, t.x, t.z, t.h, t.wide, t.long)) return true
+    for (let i = 0; i < t.feet * 3; i += 3)
+      if (overlaps(p.x, p.z, p.h, w, l, t.foot![i], t.foot![i + 1], t.foot![i + 2], t.wide, t.long)) return true
+    return false
+  }
+  /** Is there nothing just behind it? */
+  function roomBehind(c: Car) {
+    around(c, 12)
+    const p = spot(lane, c.s - 0.6, c.side),
+      fx = Math.sin(p.h),
+      fz = -Math.cos(p.h)
+    return !things.some((t) => (t.x - p.x) * fx + (t.z - p.z) * fz < 0 && meets(c, p, t))
+  }
+  /** The first thing its body would meet on the way it means to go, if any within `reach` metres. */
+  function sweep(c: Car, pass: Car['pass'], reach: number): Block | null {
+    const here = spot(lane, c.s, c.side)
+    for (let d = 1; d <= reach; d += 1) {
+      if (c.s + d > lane.length) return null
+      const p = spot(lane, c.s + d, across(c, pass, d))
+      for (const t of things) {
+        if (!meets(c, p, t)) continue
+        // Already against it: fine as long as this leads away from it, or it is behind.
+        const fx = Math.sin(here.h),
+          fz = -Math.cos(here.h)
+        if ((t.x - here.x) * fx + (t.z - here.z) * fz < 0) continue
+        const q = spot(lane, c.s + d, 0),
+          turn = Math.abs(Math.sin(t.h - q.h)),
+          keep = Math.sqrt(1 - turn * turn)
+        const at = c.s + d + (t.x - p.x) * Math.sin(q.h) - (t.z - p.z) * Math.cos(q.h)
+        return {
+          gap: d - 1,
+          stop: c.s + d - 1,
+          lead: Math.max(0, t.speed * Math.cos(t.h - q.h)),
+          s: at,
+          long: t.long * keep + t.wide * turn,
+          side: (t.x - q.x) * Math.cos(q.h) + (t.z - q.z) * Math.sin(q.h),
+          wide: t.wide * keep + t.long * turn,
+          thing: t.thing,
+          car: t.car,
+        }
+      }
+    }
+    return null
+  }
+  /** The civilian car in the way of the last way round that was tried and not found */
+  let sitting: NonNullable<Block['car']> | undefined
+  /** Is there a clear way past this on one side or the other? Towards the middle of the road first. */
+  function wayRound(c: Car, block: Block) {
+    const need = c.unit.target.half.x + block.wide + 0.6
+    const sides = [block.side - need, block.side + need]
+    if (block.side < -1.5) sides.reverse()
+    const reach = block.s - c.s + block.long + c.unit.target.half.z + 8
+    for (const side of sides) {
+      if (side < -7 || side > 2.2) continue
+      const pass = { s: block.s, long: block.long, side }
+      const hit = sweep(c, pass, reach)
+      if (!hit) return pass
+      sitting ??= hit.car
+    }
+    return null
   }
 
-  function step(c: Car, ahead: Car | null, block: Block | null, move: boolean, h: number) {
+  /** Metres a vehicle has fallen behind its place in the column */
+  const lag = (c: Car, ahead: Car) =>
+    ahead.s - c.s - ahead.unit.target.half.z - c.unit.target.half.z - 4.5 - c.speed * 0.55
+  function step(c: Car, ahead: Car | null, block: Block | null, move: boolean, h: number, limit: number) {
     const long = c.unit.target.half.z
+    if (c.back !== null) {
+      c.s = Math.max(Math.min(c.s, c.back), c.s - 2 * h)
+      c.speed = c.accel = 0
+      return
+    }
     let top = move ? sample(lane, lane.top, c.s) : 0
+    // Falling behind, it may press on a little, subject to the next vehicle keeping up.
+    if (ahead) top *= 1 + 0.25 * clamp((lag(c, ahead) - 4) / 10)
+    top = Math.min(top, limit)
     // The first stops at the end of the road, the rest behind the one in front.
     let gap = ahead ? ahead.s - c.s - ahead.unit.target.half.z - long - 3.2 - c.speed * 0.55 : lane.length - c.s
     let room = ahead
@@ -555,32 +855,43 @@ export function makeConvoy(
       : Math.sqrt(Math.max(0, 2 * 1.8 * gap))
     if (ahead && gap < 0) room = Math.max(0, ahead.speed + gap * 0.8)
     if (block) {
-      gap = block.gap - 1.6
+      // Short of the paint for people on a crossing, if there is still room to stop there; and well short of
+      // a wreck with no way round it yet, to have room to swing out.
+      const short = block.thing === 'walker' ? 2 : block.thing === 'wreck' && !c.pass ? SWING : 0.8
+      gap = block.gap - (block.gap - short > (c.speed * c.speed) / 8 ? short : 0.8)
       room = Math.min(room, Math.sqrt(Math.max(0, block.lead ** 2 + 2 * 3.5 * gap)))
     }
-    if (c.pass) top = Math.min(top, 4.5)
+    if (c.pass) top = Math.min(top, 7)
     top = Math.min(top, room)
+    let want = clamp((top - c.speed) * 1.6, -6, 2.2)
     const jerk = !move || top < c.speed - 2 ? 16 : 3.5
-    const want = clamp((top - c.speed) * 1.6, -6, 2.2)
+    // Easing towards a speed always runs late, so with something ahead it also brakes for the metres left.
+    if (block && c.speed > block.lead) {
+      const must = (c.speed ** 2 - block.lead ** 2) / (2 * Math.max(0.3, gap))
+      if (must > 2.5) want = Math.min(want, -Math.min(8, must))
+    }
     c.accel += clamp(want - c.accel, -jerk * h, jerk * h)
     c.speed = Math.max(0, c.speed + c.accel * h)
     if (top === 0 && c.speed < 0.12) c.speed = c.accel = 0
     let next = Math.min(lane.length, c.s + c.speed * h)
     // However hard the stop, nobody drives into the one in front.
     if (ahead) next = Math.min(next, Math.max(c.s, ahead.s - ahead.unit.target.half.z - long - 0.6))
+    // Nor, at a crawl, into anything else.
+    if (block && c.speed < 4 && next > Math.max(c.s, block.stop)) {
+      next = Math.max(c.s, block.stop)
+      c.speed = c.accel = 0
+    }
     if (next >= lane.length) c.speed = c.accel = 0
     c.s = next
+    c.clear = block ? Math.max(0, block.stop - next) : Infinity
     if (c.pass && c.s > c.pass.s + c.pass.long + long + 3) c.pass = null
+    // Sideways only as it goes forwards, at the slant the look ahead allowed for.
     const goal = c.pass && c.s > c.pass.s - c.pass.long - long - 16 ? c.pass.side : 0
-    const rate = (c.speed * 0.4 + (c.pass ? 0.35 : 0)) * h
+    const rate = c.speed * 0.4 * h
     c.side += clamp(goal - c.side, -rate, rate)
   }
 
-  let time = 0,
-    travelled = 0,
-    done = false
-
-  function show(c: Car, dt: number) {
+  function show(c: Car, dt: number, going = false) {
     const u = c.unit,
       chassis = c.ghost.chassis
     if (!alive(c)) {
@@ -616,14 +927,27 @@ export function makeConvoy(
     u.state.throttle = c.speed / 25
     u.state.roll = steer
     u.state.lamps = 1
-    Object.assign(c.ghost, { x, y, z, heading, speed: c.speed, steer })
+    // Halted but about to move, it does not pass for parked: or people would file across it for ever.
+    const told = going ? Math.max(c.speed, 0.65) : c.speed
+    Object.assign(c.ghost, { x, y, z, heading, speed: told, steer })
+    // And it holds the road to where it could stop, so that nobody drives into that. Never past what it is
+    // waiting for, which could then not get out of its way.
+    const hold = going || c.speed > 0.5 ? (c.speed * c.speed) / 6 + c.speed * 0.4 + 2 : 0
+    const long = Math.min(hold, c.clear)
+    let k = 0
+    for (let ahead = STRIDE; k < FEET && ahead <= long && c.s + ahead <= lane.length; ahead += STRIDE, k++) {
+      const p = spot(lane, c.s + ahead, across(c, c.pass, ahead))
+      c.ghost.foot.set([p.x, p.z, p.h], k * 3)
+    }
+    c.ghost.feet = k
+    cover(c.ghost)
   }
   /** A wreck rolls on a little and stops. */
   function slide(c: Car, dt: number) {
     const u = c.unit,
       t = u.target
     c.ghost.dead = true
-    c.ghost.claim = -1
+    c.ghost.feet = 0
     u.state.throttle = 0
     u.state.lamps = 0
     if (c.speed > 0) {
@@ -634,44 +958,120 @@ export function makeConvoy(
       u.place(p.x, ground(p.x, p.z), p.z, heading)
     }
     Object.assign(c.ghost, { x: t.position.x, z: t.position.z, heading: t.heading, speed: c.speed })
+    cover(c.ghost)
   }
 
-  /** Cross traffic waits while the line comes through. */
-  function claim(c: Car, move: boolean) {
-    const g = c.ghost
-    const next = crossings.find((j) => c.s > j.s - (move ? 65 : 8) && c.s < j.s + 12)
-    g.claim = next && alive(c) ? next.node : -1
-    g.claimFrom = g.claimTo = -2
+  /** Drivers already on the route make for the next exit when the column approaches. */
+  function hurry() {
+    const lead = cars.find(alive)
+    if (!lead) return
+    const { x, z, heading } = lead.ghost,
+      fx = Math.sin(heading),
+      fz = -Math.cos(heading)
+    for (const o of traffic.cars) {
+      const f = (o.x - x) * fx + (o.z - z) * fz,
+        side = (o.z - z) * fx - (o.x - x) * fz
+      const ahead =
+        f > 0 && f < Math.max(65, speed * 8) && Math.abs(side) < 3 && Math.cos(o.heading - heading) > 0.8
+      o.urge = ahead ? speed + 1.5 : 0
+    }
   }
-
+  /** Asks one of the queue in its way to back up. */
+  function giveRoom(first: (typeof traffic.cars)[number]) {
+    const queue: typeof traffic.cars = []
+    for (let o: typeof first | undefined = first; o && queue.length < 8 && !queue.includes(o);) {
+      queue.push(o)
+      const next: object | null = o.blocker
+      o = traffic.cars.find((c) => c === next)
+    }
+    untie(queue, traffic.town)
+  }
+  /** Civilian cars that had to be taken out of the way */
+  let cleared = 0
+  const limits = new Float64Array(cars.length)
   function drive(dt: number, move: boolean) {
     const n = Math.max(1, Math.ceil(dt / STEP - 0.05)),
       h = dt / n
+    const backing = new Set<Car>()
+    let round: typeof detour = null
     const blocks = cars.map((c, i) => {
+      c.back = null
       if (!alive(c)) return null
-      const block = c.squeeze > 0 ? null : lookAhead(c)
-      c.squeeze -= dt
+      // Far enough to stop in, and as far as the next place it might have to swerve round.
+      const reach = 16 + (c.speed * c.speed) / 5
+      around(c, reach)
+      const block = sweep(c, c.pass, reach)
       const ahead = cars.slice(0, i).reverse().find(alive)
-      // What stands right in the way is passed: a wreck at once, anything else after a wait.
-      const standing = block && block.lead < 0.4
-      if (move && standing && c.speed < 0.6 && block.gap < 9 && !(ahead && ahead.s < block.s)) c.stuck += dt
+      // What stands right in the way is passed: a wreck at once, anything else after a moment.
+      // Someone walking is only waited for. A car still moving across will soon be gone.
+      const standing = block && block.lead < 0.4 && !(block.car && block.car.speed > 0.6)
+      if (move && standing && block.gap < 14 && !(ahead && ahead.s < block.s)) c.stuck += dt
       else if (c.speed > 1 || !block) c.stuck = 0
-      if (standing && !c.pass && (block.thing === 'wreck' || c.stuck > 3.5)) {
-        const need = c.unit.target.half.x + block.wide + 0.6
-        // Round it towards the middle of the road.
-        c.pass = { s: block.s, long: block.long, side: block.side - need }
+      if (standing && block.thing !== 'walker') {
+        const wait = block.thing === 'wreck' ? 0 : block.thing === 'car' ? 0.6 : 1.2
+        // Only a way that is clear all along: otherwise it waits.
+        if (block.thing === 'wreck' ? block.gap < 30 : c.stuck > wait) {
+          sitting = undefined
+          const way = wayRound(c, block)
+          c.pass = way ?? c.pass
+          if (!way && block.thing === 'wreck') {
+            // Traffic is told to leave the other side of the road to it.
+            const side = block.side - (c.unit.target.half.x + block.wide + 0.6)
+            round ??= { from: block.s - block.long - 20, to: block.s + block.long + 12, side }
+            // Too close to swing round: it backs off until there is room, as a driver would.
+            if (move && block.gap < SWING - 1 && c.speed < 0.2) backing.add(c)
+            if (c.stuck > 8 && sitting) giveRoom(sitting)
+          }
+        }
       }
-      if (c.stuck > 10) ((c.squeeze = 5), (c.stuck = 0))
-      // Already steering round it
-      return block && c.pass && Math.abs(c.side - block.side) > c.unit.target.half.x + block.wide ? null : block
+      // A car that still will not go is taken away, out of sight: it, or whoever it is waiting behind.
+      let knot = c.stuck > 6 ? block?.car : undefined
+      for (let i = 0; knot && !knot.dead && i < 8; i++) {
+        if (traffic.move(knot, c.unit.target.position)) {
+          ;((c.stuck = 0), cleared++)
+          break
+        }
+        const next = knot.blocker
+        knot = traffic.cars.find((o) => o === next)
+      }
+      // With all of them in view, one backs out of the way, as drivers do for an escort.
+      if (c.stuck > 8 && block?.car) giveRoom(block.car)
+      return block
+    })
+    for (const c of cars)
+      if (alive(c) && c.pass)
+        round ??= { from: c.pass.s - c.pass.long - 20, to: c.pass.s + c.pass.long + 12, side: c.pass.side }
+    detour = round
+    // Whoever is right behind one that is backing off backs off too.
+    const column = cars.filter(alive)
+    column.forEach((c, i) => {
+      const next = column[i + 1],
+        least = next ? next.s + next.unit.target.half.z + c.unit.target.half.z + 0.6 : 0
+      if (!backing.has(c)) return
+      if (next && c.s - least < 0.8) backing.add(next)
+      if (roomBehind(c)) c.back = least
     })
     for (let k = 0; k < n; k++) {
+      // Relay a growing gap up the column. All vehicles ahead of a delayed
+      // one ease off together; those behind it are still free to catch up.
+      let next: Car | undefined
+      let limit = Infinity
+      for (let i = cars.length - 1; i >= 0; i--) {
+        const c = cars[i]
+        if (!alive(c)) continue
+        if (next) {
+          const space = c.s - next.s - c.unit.target.half.z - next.unit.target.half.z
+          limit = Math.min(limit, Math.max(0, next.speed + 0.85 * (25 - space)))
+        }
+        limits[i] = limit
+        next = c
+      }
       let ahead: Car | null = null
       cars.forEach((c, i) => {
         if (!alive(c)) return
         const b = blocks[i]
-        if (b) b.gap = b.s - c.s - c.unit.target.half.z - b.long
-        step(c, ahead, b, move, h)
+        if (b) b.gap = b.stop - c.s
+        step(c, ahead, b, move, h, limits[i])
         ahead = c
       })
     }
@@ -685,26 +1085,33 @@ export function makeConvoy(
   }
   const night = () => (stage.sky?.state.lamps.value ?? 0) > 0.3
 
-  cars.forEach((c) => show(c, STEP))
   extras?.update(0, night())
 
   return {
     units,
+    traffic,
+    /** Times a civilian car would not clear the way and was taken away */
+    get cleared() {
+      return cleared
+    },
     update(dt: number, move: boolean) {
       if (!(dt > 0)) return
       dt = Math.min(dt, 0.25)
       time += dt
       drive(dt, move)
+      // Held up very long, it says it is standing, so that whoever it holds up may walk round.
+      const going = move && !done && waiting() < 20
       for (const c of cars) {
-        if (alive(c)) show(c, dt)
+        if (alive(c)) show(c, dt, going)
         else (show(c, dt), slide(c, dt))
-        claim(c, move)
         if (alive(c)) travelled = Math.max(travelled, c.s - start)
       }
       if (cars.some((c) => alive(c) && c.s >= lane.length - 0.6)) ((done = true), (travelled = length))
       extras?.update(time, night())
+      reserve(move)
       const lead = cars.find(alive)
       const focus = lead?.unit.target.position ?? stage.camera?.position ?? at(0)
+      if (move && !done) hurry()
       traffic.update(dt, focus)
     },
     get progress() {

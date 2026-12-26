@@ -1,6 +1,8 @@
 /** What the camera can see, for leaving out instances that are off screen or too small. */
 import * as T from 'three'
 
+export type Visible = (x: number, y: number, z: number, radius: number) => boolean
+
 export function makeView() {
   let camera: T.PerspectiveCamera | null = null,
     height = 900,

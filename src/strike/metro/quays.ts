@@ -226,7 +226,7 @@ export function makeQuays(ctx: Context, plan: Layout) {
   g.computeBoundingSphere()
   const pictures = layers(ctx.assets.material),
     tone = tones(plan),
-    wet = ctx.sky.state.preset?.rain ?? 0
+    wet = ctx.sky.state.rain ?? { value: ctx.sky.state.preset?.rain ?? 0 }
   const material = new T.MeshStandardMaterial({ roughness: 0.9 })
   material.customProgramCacheKey = () => 'strike-quay'
   material.onBeforeCompile = (s) => {
@@ -234,7 +234,7 @@ export function makeQuays(ctx: Context, plan: Layout) {
     s.uniforms.grain = { value: pictures.noise }
     s.uniforms.mean = { value: pictures.mean }
     s.uniforms.tone = { value: tone }
-    s.uniforms.wet = { value: wet }
+    s.uniforms.wet = wet
     s.uniforms.lean = lean
     Object.assign(s.uniforms, lamplight)
     s.vertexShader = s.vertexShader

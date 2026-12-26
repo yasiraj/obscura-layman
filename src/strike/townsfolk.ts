@@ -1,6 +1,8 @@
 /** Behaviour for everyone on foot. Rendering lives in crowd.ts. */
 import type { Actor, ClipName } from './crowd.ts'
 import type { Paths, Side } from './contract.ts'
+import { crossingGuard, type CrossingLane, type CrossingCar } from './crossings.ts'
+import type { Vehicle } from './driving.ts'
 import { angle, clamp, findPath, random, smooth } from './util.ts'
 
 export type Duty = 'stroll' | 'chat' | 'stand' | 'phone' | 'courier' | 'lookout' | 'loader' | 'guard' | 'work'
@@ -22,7 +24,26 @@ export type Person = Actor &
     /** Threat they are running from */
     fx: number
     fz: number
+    /** Committed to a zebra: from stepping off until on the far pavement. Drivers stop for it. */
+    crossing?: boolean
+    crossingTo?: { x: number; z: number }
+    /** Seconds spent waiting at a kerb so far */
+    kerb?: number
   }
+/** What people need to know about a vehicle. Heading 0 is -z. */
+export type Traffic = Pick<Vehicle, 'x' | 'z' | 'heading' | 'speed' | 'dead' | 'from'> & {
+  chassis: { wide: number; long: number }
+}
+type Box = {
+  x: number
+  z: number
+  /** Forward */
+  fx: number
+  fz: number
+  speed: number
+  wide: number
+  long: number
+}
 type Stride = (model: number, clip: ClipName) => number
 
 /** People move in fixed steps and are drawn between the last two, so the frame rate cannot change their path. */
@@ -33,6 +54,28 @@ const FADE = 0.25
 const ROOM = 2.1
 const CELLS = 1024
 const cellOf = (cx: number, cz: number) => (Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663)) & (CELLS - 1)
+/** How close the middle of a person may come to the side of a vehicle */
+const SKIN = 0.45
+/** Metres from a kerb to the walking node at either end of a zebra */
+const BACK = 1.9
+const BIN = 10
+const bin = (x: number, z: number) => Math.floor(x / BIN) * 8192 + Math.floor(z / BIN)
+/** Does the line from (af, ar) to (bf, br) pass through the rectangle? */
+function cuts(af: number, ar: number, bf: number, br: number, lo: number, hi: number, wide: number) {
+  let t0 = 0,
+    t1 = 1
+  // One side of the rectangle at a time, shortening the line to the part within it
+  for (let side = 0; side < 4; side++) {
+    const p = side === 0 ? af - bf : side === 1 ? bf - af : side === 2 ? ar - br : br - ar
+    const q = side === 0 ? af - lo : side === 1 ? hi - af : side === 2 ? ar + wide : wide - ar
+    if (p === 0) {
+      if (q < 0) return false
+    } else if (p < 0) t0 = Math.max(t0, q / p)
+    else t1 = Math.min(t1, q / p)
+    if (t0 > t1) return false
+  }
+  return true
+}
 const falls = (c: ClipName) => c === 'fallBack' || c === 'fallFront'
 const upright = (c: ClipName) => c === 'walk' || c === 'run' || c === 'limp'
 
@@ -93,6 +136,15 @@ type Body = {
   wall: boolean
   cx: number
   cz: number
+  /** The link being walked, and whether it is a zebra */
+  link: number
+  zebra: boolean
+  /** Ran off the paths and not yet back at a node */
+  loose: boolean
+  /** Going round or getting out of the way of a vehicle */
+  dodging: boolean
+  /** Pushed out of a vehicle in this step */
+  bumped: boolean
 }
 export function makeTownsfolk(
   walks: Paths,
@@ -108,6 +160,23 @@ export function makeTownsfolk(
   /** Time since the latest step */
   let late = 0,
     steps = 0
+  const crossings = walks.crossings
+  let live: readonly Traffic[] = []
+  let convoyDue: ReturnType<typeof crossingGuard> = null
+  function column(lane: CrossingLane, cars: CrossingCar[], speed: number) {
+    convoyDue = crossingGuard(walks, lane, cars, speed)
+  }
+  /** Vehicles by the ground they cover, and will cover in the next moment; the parked ones are sorted once */
+  const bins = new Map<number, Box[]>(),
+    kerbside = new Map<number, Box[]>()
+  const none: Box[] = []
+  const around = (x: number, z: number) => {
+    const key = bin(x, z),
+      a = bins.get(key),
+      b = kerbside.get(key)
+    return a && b ? a.concat(b) : (a ?? b ?? none)
+  }
+  const zebra = (a: number, b: number) => !!crossings?.has(`${a}>${b}`)
   const linked = walks.nodes.map((_, i) => i).filter((i) => walks.links[i]?.length)
   function add(side: Side, duty: Duty, model: number, at?: { x: number; z: number }, route: number[] = []) {
     const node = route[0] ?? (at ? nearest(at.x, at.z) : linked[Math.floor(rnd() * linked.length)])
@@ -116,7 +185,9 @@ export function makeTownsfolk(
       : node
     const a = walks.nodes[node],
       b = walks.nodes[next]
-    const f = at || route.length ? 0 : rnd()
+    let f = at || route.length ? 0 : rnd()
+    // Nobody starts in the middle of the road.
+    if (zebra(node, next)) f = 0
     const p: Person = {
       id: people.length,
       side,
@@ -153,6 +224,23 @@ export function makeTownsfolk(
     people.push(p)
     bodies.push(makeBody(p))
     return p
+  }
+  /** Sets someone down `share` of the way along a link, walking on. */
+  function place(p: Person, from: number, to: number, share: number) {
+    const a = walks.nodes[from],
+      c = walks.nodes[to],
+      f = zebra(from, to) ? 0 : share
+    p.x = a.x + (c.x - a.x) * f
+    p.z = a.z + (c.z - a.z) * f
+    p.heading = Math.atan2(c.x - a.x, c.z - a.z)
+    p.last = from
+    p.node = to
+    p.wait = p.kerb = 0
+    p.crossing = false
+    const b = bodies[p.id]
+    b.v = b.side = b.kx = b.kz = b.vx0 = b.vz0 = b.vx1 = b.vz1 = b.w0 = b.w1 = 0
+    b.loose = b.ready = false
+    forget(b)
   }
   function nearest(x: number, z: number) {
     let best = 0,
@@ -226,6 +314,11 @@ export function makeTownsfolk(
       wall: false,
       cx: 0,
       cz: 0,
+      link: -1,
+      zebra: false,
+      loose: false,
+      bumped: false,
+      dodging: false,
     }
   }
   function forget(b: Body) {
@@ -285,9 +378,12 @@ export function makeTownsfolk(
       p.node = p.route[p.step]
     } else {
       p.node = b.next
-      if (p.mood !== 'flee' && !p.route.length && rnd() < 0.13) p.wait = 2 + rnd() * 8
+      if (p.mood !== 'flee' && !p.route.length && rnd() < 0.13 && !zebra(here, p.node)) p.wait = 2 + rnd() * 8
     }
     p.last = here
+    b.loose = false
+    p.crossing = false
+    p.kerb = 0
     forget(b)
   }
   /** Is the straight line to a node free? */
@@ -307,7 +403,8 @@ export function makeTownsfolk(
       b.tries = tries
       return
     }
-    if (tries % 2 && p.last !== p.node) {
+    // Where there is traffic, a calm person only ever turns back along the pavement.
+    if ((tries % 2 || (crossings && p.mood === 'calm')) && p.last !== p.node) {
       const back = p.last
       p.last = p.node
       p.node = back
@@ -328,6 +425,228 @@ export function makeTownsfolk(
     b.tries = tries
   }
 
+  /** Where a point lies for a vehicle: metres ahead of its middle, and to its right */
+  let ahead = 0,
+    right = 0
+  function seen(v: Box, x: number, z: number) {
+    ahead = (x - v.x) * v.fx + (z - v.z) * v.fz
+    right = (z - v.z) * v.fx - (x - v.x) * v.fz
+  }
+  function sort(v: Box, into: Map<number, Box[]>) {
+    // Everything its body covers in the next second and a half, and room to react
+    const run = v.speed * 1.5,
+      x = v.x + (v.fx * run) / 2,
+      z = v.z + (v.fz * run) / 2,
+      r = v.long + run / 2 + 4
+    for (let i = Math.floor((x - r) / BIN); i <= Math.floor((x + r) / BIN); i++)
+      for (let j = Math.floor((z - r) / BIN); j <= Math.floor((z + r) / BIN); j++) {
+        const list = into.get(i * 8192 + j)
+        list ? list.push(v) : into.set(i * 8192 + j, [v])
+      }
+  }
+  const box = (x: number, z: number, heading: number, speed: number, wide: number, long: number): Box => ({
+    x,
+    z,
+    fx: Math.sin(heading),
+    fz: -Math.cos(heading),
+    speed,
+    wide,
+    long,
+  })
+  function look() {
+    bins.clear()
+    for (const v of live)
+      sort(box(v.x, v.z, v.heading, v.dead ? 0 : v.speed, v.chassis.wide, v.chassis.long), bins)
+  }
+  /** The live vehicles to keep out of, and to look for before crossing. The array is read every frame. */
+  const mind = (vehicles: readonly Traffic[]) => void (live = vehicles)
+  /** Cars that stand for good. */
+  const still = (cars: readonly { x: number; z: number; heading: number; wide: number; long: number }[]) => {
+    kerbside.clear()
+    for (const c of cars) sort(box(c.x, c.z, c.heading, 0, c.wide, c.long), kerbside)
+  }
+
+  /** Can this person get from where they are to (x, z) before anything reaches them? */
+  function gapFor(p: Person, b: Body, x: number, z: number) {
+    const pace = Math.min(b.run * 0.7, b.walk * p.scale * p.pace * 1.3)
+    if (convoyDue?.(p.last, p.node, pace)) return false
+    const far = Math.hypot(x - b.x1, z - b.z1),
+      time = far / Math.max(0.5, pace) + 1,
+      waited = p.kerb ?? 0
+    for (const v of live) {
+      const dx = v.x - b.x1,
+        dz = v.z - b.z1
+      const convoy = v.from === -2
+      if (dx * dx + dz * dz > (convoy && !convoyDue ? 48400 : 8100)) continue
+      const speed = v.dead ? 0 : v.speed,
+        fx = Math.sin(v.heading),
+        fz = -Math.cos(v.heading)
+      // A queue can block a zebra for a long time. On a connected pavement,
+      // wait or take another crossing. Walk round an obstruction only when
+      // this is the sole way out (for instance an isolated dead end).
+      const stopped = speed <= 0.6
+      if (stopped && waited > 9 && !walks.links[p.last].some((i) => !zebra(p.last, i))) continue
+      let reach = speed > 0.6 ? (speed + 1) * time + 2 : 0
+      // After a long wait it is enough that a driver can still stop: they do for anyone on a zebra.
+      if (!convoy && waited > 14) reach = Math.min(reach, (speed * speed) / (waited > 28 ? 14 : 7) + 2)
+      const { wide, long } = v.chassis
+      const af = -dx * fx - dz * fz,
+        ar = dx * fz - dz * fx,
+        bf = (x - v.x) * fx + (z - v.z) * fz,
+        br = (z - v.z) * fx - (x - v.x) * fz
+      // Leave the width of a person on both sides of a stationary bumper,
+      // including its front. Walkers fan out on the stripe as they pass.
+      const room = stopped ? SKIN + 0.62 : 0
+      if (cuts(af, ar, bf, br, -long - SKIN - room, long + reach + room, wide + 0.9)) return false
+    }
+    return true
+  }
+  /** At a zebra: stand on the pavement, look, then cross in one go. Sets the point to head for. */
+  let tx = 0,
+    tz = 0
+  function atZebra(p: Person, b: Body, index: number) {
+    const from = walks.nodes[p.last],
+      to = walks.nodes[p.node]
+    const len = Math.hypot(to.x - from.x, to.z - from.z),
+      ux = (to.x - from.x) / len,
+      uz = (to.z - from.z) / len
+    // Each has a place of their own, so that several wait and cross side by side.
+    const beside = (((p.id * 0.618) % 1) - 0.5) * 2,
+      back = BACK - 0.45 - ((p.id * 0.414) % 1) * 0.9
+    const done = (b.x1 - from.x) * ux + (b.z1 - from.z) * uz
+    if (!p.crossing && done < BACK) {
+      tx = from.x + ux * back - uz * beside
+      tz = from.z + uz * back + ux * beside
+      const d = Math.hypot(tx - b.x1, tz - b.z1)
+      if (d < 0.9) p.kerb = (p.kerb ?? 0) + STEP
+      const ready = (p.kerb ?? 0) > 0.6 && (steps + index) % 6 === 0
+      if (ready && gapFor(p, b, to.x - ux * 1.2 - uz * beside, to.z - uz * 1.2 + ux * beside)) {
+        p.crossing = true
+        p.kerb = 0
+      } else if ((p.kerb ?? 0) > 19 && !p.route.length) {
+        // Take another pavement after a long wait for a column or a blocked crossing.
+        const here = p.last
+        const next = walks.links[here].find((i) => i !== p.node && !zebra(here, i))
+        if (next === undefined) return 0
+        p.node = next
+        p.kerb = 0
+        forget(b)
+        return 0
+      } else return d < 0.35 ? 0 : Math.min(1, d) * b.walk * p.scale * p.pace
+    }
+    // Knocked off their line by a car, they get back onto the paint first and then carry on across, once
+    // there is nothing left to get round.
+    let astray = Math.abs((b.z1 - from.z) * ux - (b.x1 - from.x) * uz - beside) > 1
+    if (astray) {
+      const regain = clamp(done + 1.5, 0, len)
+      for (const v of around(b.x1, b.z1)) {
+        seen(v, b.x1, b.z1)
+        const f = ahead,
+          r = right
+        seen(v, from.x + ux * regain - uz * beside, from.z + uz * regain + ux * beside)
+        if (cuts(f, r, ahead, right, -v.long - SKIN, v.long + SKIN, v.wide + SKIN)) {
+          astray = false
+          break
+        }
+      }
+    }
+    const aim = astray ? clamp(done + 1.5, 0, len) : len
+    tx = from.x + ux * aim - uz * beside
+    tz = from.z + uz * aim + ux * beside
+    // On the far pavement nobody needs to stop for them.
+    if (done > len - BACK + 0.3) p.crossing = false
+    if (done > len - 0.5 || (!astray && Math.hypot(tx - b.x1, tz - b.z1) < 0.5)) {
+      arrive(p, b)
+      return b.v
+    }
+    let hurry = 1.3
+    for (const v of around(b.x1, b.z1))
+      if (v.speed > 0.6) {
+        seen(v, b.x1, b.z1)
+        if (ahead > 0 && ahead < v.long + v.speed * 2 + 6 && Math.abs(right) < v.wide + 2) hurry = 2.2
+      }
+    return Math.min(b.run * 0.7, b.walk * p.scale * p.pace * hurry)
+  }
+  /** Go round what stands in the way, stop for what moves, and jump clear of what cannot stop. */
+  function avoid(b: Body, ax: number, az: number) {
+    b.dodging = false
+    const near = around(b.x1, b.z1)
+    if (!near.length) return
+    const hx = Math.sin(want),
+      hz = Math.cos(want),
+      see = 0.5 + b.v * 0.5
+    for (const v of near) {
+      seen(v, b.x1, b.z1)
+      const f = ahead,
+        r = right
+      if (v.speed > 0.6) {
+        const gap = f - v.long
+        if (
+          Math.abs(r) < v.wide + 0.6 &&
+          f > -v.long - 0.3 &&
+          gap < Math.min(v.speed * 1.6 + 0.6, (v.speed * v.speed) / 8 + 1.2)
+        ) {
+          const way = r < 0 ? -1 : 1
+          shove(b, -v.fz * way * 16 * STEP, v.fx * way * 16 * STEP, 0)
+          b.dodging = true
+        }
+        seen(v, b.x1 + hx * see, b.z1 + hz * see)
+        if (Math.abs(right) < v.wide + SKIN && Math.abs(ahead) < v.long + SKIN) pace = 0
+        continue
+      }
+      // Standing: is it across the next few metres?
+      const d = Math.hypot(ax - b.x1, az - b.z1),
+        k = Math.min(1, 4 / Math.max(0.1, d))
+      seen(v, b.x1 + (ax - b.x1) * k, b.z1 + (az - b.z1) * k)
+      const wide = v.wide + SKIN + 0.1,
+        long = v.long + SKIN + 0.1
+      if (!cuts(f, r, ahead, right, -long, long, wide)) continue
+      seen(v, ax, az)
+      const gf = ahead,
+        gr = right
+      // By the best corner that can be walked to in a straight line
+      let best = Infinity
+      for (let i = 0; i < 4; i++) {
+        const cf = (i & 1 ? 1 : -1) * (long + 0.3),
+          cr = (i & 2 ? 1 : -1) * (wide + 0.3)
+        const first = Math.hypot(cf - f, cr - r)
+        if (first < 0.25 || cuts(f, r, cf, cr, -long + 0.2, long - 0.2, wide - 0.2)) continue
+        const cost = first + Math.hypot(gf - cf, gr - cr)
+        if (cost >= best) continue
+        best = cost
+        want = Math.atan2(v.x + v.fx * cf - v.fz * cr - b.x1, v.z + v.fz * cf + v.fx * cr - b.z1)
+      }
+      b.stall = 0
+      b.dodging = true
+    }
+  }
+  /** Nobody is ever inside a vehicle: moves the point (qx, qz) beside whatever it is in. */
+  let qx = 0,
+    qz = 0
+  function keepOut(x: number, z: number, grow = SKIN) {
+    qx = x
+    qz = z
+    let hit = false
+    for (const v of around(x, z)) {
+      seen(v, qx, qz)
+      const f = v.long + grow - Math.abs(ahead),
+        r = v.wide + grow - Math.abs(right)
+      if (f <= 0 || r <= 0) continue
+      // A moving car throws them aside rather than carrying them along in front.
+      if (r < f + (v.speed > 0.6 ? 1.5 : 0)) {
+        const k = right < 0 ? -r : r
+        qx -= v.fz * k
+        qz += v.fx * k
+      } else {
+        const k = ahead < 0 ? -f : f
+        qx += v.fx * k
+        qz += v.fz * k
+      }
+      hit = true
+    }
+    return hit
+  }
+
   // What steer() wants: a heading, a speed and a sidestep.
   let want = 0,
     pace = 0,
@@ -337,6 +656,10 @@ export function makeTownsfolk(
     want = b.h1
     pace = room = 0
     if (!walks.nodes[p.node]) return
+    const link = p.last * 100000 + p.node
+    if (b.link !== link) ((b.link = link), (b.zebra = zebra(p.last, p.node)))
+    // Running for their lives, they do not stop to look.
+    const over = b.zebra && !flee
     if (b.next < 0) plan(p, b)
     const goal = walks.nodes[p.node],
       from = walks.nodes[p.last]
@@ -356,25 +679,31 @@ export function makeTownsfolk(
       len = Math.hypot(ex, ez)
     const along = len > 0 ? ((b.x1 - from.x) * ex + (b.z1 - from.z) * ez) / len : 0
     const off = len > 0 ? ((b.x1 - from.x) * ez - (b.z1 - from.z) * ex) / len : 0
-    if (d < b.best - 0.05) ((b.best = d), (b.stall = 0))
-    else b.stall += STEP
-    if (d < reach || (len > 0 && along > len - 0.2 && Math.abs(off) < 2) || (b.stall > 3 && d < 3)) {
-      pace = b.v
-      arrive(p, b)
-      return
-    }
-    // Aim at a point further along the line, which rounds the corners.
     let ax = goal.x,
       az = goal.z
-    if (len > 0) {
-      const t = Math.min(len, Math.max(0, along) + 1.3 + b.v * 0.7 + Math.abs(off) * 1.5)
-      ax = from.x + (ex * t - ez * b.lane) / len
-      az = from.z + (ez * t + ex * b.lane) / len
+    if (over) {
+      pace = atZebra(p, b, index)
+      ax = tx
+      az = tz
+    } else {
+      if (d < b.best - 0.05) ((b.best = d), (b.stall = 0))
+      else b.stall += STEP
+      if (d < reach || (len > 0 && along > len - 0.2 && Math.abs(off) < 2) || (b.stall > 3 && d < 3)) {
+        pace = b.v
+        arrive(p, b)
+        return
+      }
+      // Aim at a point further along the line, which rounds the corners.
+      if (len > 0) {
+        const t = Math.min(len, Math.max(0, along) + 1.3 + b.v * 0.7 + Math.abs(off) * 1.5)
+        ax = from.x + (ex * t - ez * b.lane) / len
+        az = from.z + (ez * t + ex * b.lane) / len
+      }
+      pace = top
+      if (flee && b.bend > 0.4) pace = Math.min(top, Math.sqrt(corner * corner + 7 * Math.max(0, d - reach)))
     }
+    const waiting = over && !p.crossing
     const direct = Math.atan2(ax - b.x1, az - b.z1)
-    pace = top
-    if (flee && b.bend > 0.4) pace = Math.min(top, Math.sqrt(corner * corner + 7 * Math.max(0, d - reach)))
-
     // Make room for others.
     const fx = Math.sin(b.h1),
       fz = Math.cos(b.h1)
@@ -405,13 +734,17 @@ export function makeTownsfolk(
           else gap = Math.min(gap, clamp((l - 0.4) / 0.8, 0.45, 1))
         }
     if (b.stall > 2.5) bias = 0
-    want = direct - clamp(bias, -0.9, 0.9)
+    // Standing at the kerb they face the road.
+    want =
+      waiting && pace === 0 ? Math.atan2(goal.x - from.x, goal.z - from.z) : direct - clamp(bias, -0.9, 0.9)
     room = clamp(room * 0.4, -0.22, 0.22)
     if (Math.abs(room) > 0.01) {
       const m = room > 0 ? 0.3 : -0.3
       if (shut(b, b.x1 - fz * m, b.z1 + fx * m)) room = 0
     }
     pace *= gap
+    avoid(b, ax, az)
+    if (over) return
 
     // Look ahead as far as it takes to stop. On clear ground every other step is enough.
     if (!b.wall && (steps + index) & 1) return
@@ -456,7 +789,8 @@ export function makeTownsfolk(
     else {
       p.fear = Math.max(0, p.fear - STEP)
       if (flee && p.fear <= 0) {
-        p.mood = p.side === 'civilian' && rnd() < 0.4 ? 'hide' : 'calm'
+        // Nobody takes cover in the middle of the road.
+        p.mood = p.side === 'civilian' && rnd() < 0.4 && !(crossings && adrift(p, b) > 1.7) ? 'hide' : 'calm'
         forget(b)
       }
       if (p.mood === 'hide') {
@@ -534,11 +868,55 @@ export function makeTownsfolk(
         z = b.z0
         y = b.ground
       }
+      // Where there is traffic, a calm person does not stray off the pavement.
+      // On a zebra they keep to the paint, unless going round a car.
+      if (crossings && p.mood === 'calm' && !b.loose && !b.dodging && p.last !== p.node) {
+        const a = walks.nodes[p.last],
+          c = walks.nodes[p.node]
+        const ex = c.x - a.x,
+          ez = c.z - a.z,
+          len = Math.hypot(ex, ez)
+        const off = ((x - a.x) * ez - (z - a.z) * ex) / len,
+          was = ((b.x0 - a.x) * ez - (b.z0 - a.z) * ex) / len
+        const most = Math.max(b.zebra ? 1.35 : 1.5, Math.abs(was))
+        if (Math.abs(off) > most) {
+          const k = off - Math.sign(off) * most
+          x -= (ez / len) * k
+          z += (ex / len) * k
+        }
+      }
+      let surface = walks.footing?.(x, z)
+      // At a sharp corner the outer edge of a path can reach across the kerb.
+      // Steer back to its centre, one step at a time. Never trap a walker who
+      // is already avoiding a car or being pushed away from one.
+      if (surface === 'lane' && p.mood === 'calm' && !b.dodging && !b.loose && !pushed && p.last !== p.node) {
+        const a = walks.nodes[p.last],
+          c = walks.nodes[p.node]
+        const ex = c.x - a.x,
+          ez = c.z - a.z
+        const f = clamp(((x - a.x) * ex + (z - a.z) * ez) / Math.max(0.0001, ex * ex + ez * ez))
+        const dx = a.x + ex * f - b.x0,
+          dz = a.z + ez * f - b.z0
+        const step = Math.min(1, Math.hypot(x - b.x0, z - b.z0) / Math.max(0.001, Math.hypot(dx, dz)))
+        const tx = b.x0 + dx * step,
+          tz = b.z0 + dz * step
+        if (!blocked(tx, tz)) {
+          x = tx
+          z = tz
+          surface = walks.footing?.(x, z)
+        }
+      }
       b.x1 = x
       b.z1 = z
-      b.ground = y
+      b.ground = walks.footHeight?.(x, z, surface) ?? y
       // Turning on the spot takes small steps too.
       speed = Math.hypot(b.vx1, b.vz1) + (down ? 0 : Math.max(0, Math.abs(b.w1) - 0.3) * 0.2)
+    }
+    b.bumped = !down && keepOut(b.x1, b.z1)
+    if (b.bumped) {
+      b.x1 = qx
+      b.z1 = qz
+      b.vx1 = b.vz1 = 0
     }
     const level = Math.max(0, b.ground)
     b.y1 = Math.abs(level - b.y0) < 0.0005 ? level : b.y0 + (level - b.y0) * (1 - Math.exp(-STEP * 10))
@@ -565,8 +943,19 @@ export function makeTownsfolk(
       if (b.m1 < 1e-6) b.m1 = 0
     }
   }
+  /** How far someone is from the line they are walking */
+  function adrift(p: Person, b: Body) {
+    const a = walks.nodes[p.last],
+      c = walks.nodes[p.node]
+    if (!a || !c) return 0
+    const ex = c.x - a.x,
+      ez = c.z - a.z,
+      t = clamp(((b.x1 - a.x) * ex + (b.z1 - a.z) * ez) / (ex * ex + ez * ez || 1))
+    return Math.hypot(b.x1 - a.x - ex * t, b.z1 - a.z - ez * t)
+  }
   function advance(dt: number, height: (x: number, z: number) => number) {
     ground = height
+    look()
     for (let i = 0; i < people.length; i++) {
       const p = people[i],
         b = bodies[i]
@@ -574,13 +963,13 @@ export function makeTownsfolk(
       if (p.x !== b.ox || p.z !== b.oz) {
         b.x0 = b.x1 = p.x
         b.z0 = b.z1 = p.z
-        b.ground = height(p.x, p.z)
+        b.ground = walks.footHeight?.(p.x, p.z) ?? height(p.x, p.z)
       }
       if (p.heading !== b.oh) b.h0 = b.h1 = p.heading
       if (p.phase !== b.op && p.clip === p.shown) b.p0 = b.p1 = p.phase
       if (!b.ready) {
         b.ready = true
-        b.ground = height(p.x, p.z)
+        b.ground = walks.footHeight?.(p.x, p.z) ?? height(p.x, p.z)
         b.y0 = b.y1 = Math.max(0, b.ground)
       }
     }
@@ -605,9 +994,20 @@ export function makeTownsfolk(
     for (let i = 0; i < people.length; i++) {
       const p = people[i],
         b = bodies[i]
-      p.x = b.ox = b.x0 + b.vx0 * late + (b.vx1 - b.vx0) * bent
-      p.z = b.oz = b.z0 + b.vz0 * late + (b.vz1 - b.vz0) * bent
+      if (b.bumped) {
+        p.x = b.ox = b.x0 + (b.x1 - b.x0) * f
+        p.z = b.oz = b.z0 + (b.z1 - b.z0) * f
+      } else {
+        p.x = b.ox = b.x0 + b.vx0 * late + (b.vx1 - b.vx0) * bent
+        p.z = b.oz = b.z0 + b.vz0 * late + (b.vz1 - b.vz0) * bent
+      }
+      // The picture is a step behind, and a car may have moved since.
+      if (p.mood !== 'down' && !p.hidden && keepOut(p.x, p.z, SKIN - 0.1)) {
+        p.x = b.ox = qx
+        p.z = b.oz = qz
+      }
       p.y = b.y0 + (b.y1 - b.y0) * f
+      p.crossingTo = p.crossing ? walks.nodes[p.node] : undefined
       p.heading = b.oh = b.h0 + b.w0 * late + (b.w1 - b.w0) * bent
       p.at = b.p0 + (b.p1 - b.p0) * f
       // A phase set by someone else waits here until its clip starts.
@@ -629,6 +1029,9 @@ export function makeTownsfolk(
         forget(bodies[p.id])
       }
       p.mood = 'flee'
+      p.crossing = false
+      p.kerb = 0
+      bodies[p.id].loose = true
       p.fear = Math.max(p.fear, seconds * (0.7 + rnd() * 0.6))
     }
   }
@@ -656,6 +1059,7 @@ export function makeTownsfolk(
       if (killed) {
         const facing = Math.sin(p.heading) * (x - p.x) + Math.cos(p.heading) * (z - p.z)
         p.mood = 'down'
+        p.crossing = false
         p.clip = facing > 0 ? 'fallBack' : 'fallFront'
         p.phase = 0
         p.pace = 1
@@ -679,6 +1083,6 @@ export function makeTownsfolk(
       if (p.side === side && p.mood !== 'down' && !p.hidden && Math.hypot(p.x - x, p.z - z) < radius) n++
     return n
   }
-  return { people, add, advance, scare, hurt, count, route, nearest }
+  return { people, add, place, advance, scare, hurt, count, route, nearest, mind, still, column }
 }
 export type Townsfolk = ReturnType<typeof makeTownsfolk>

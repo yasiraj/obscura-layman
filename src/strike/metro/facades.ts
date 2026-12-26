@@ -1,11 +1,14 @@
 /**
  * City palettes and the one material every metro building shares. Windows, frames, shutters, shopfronts,
- * roof tiles and lamps are painted per pixel; damage and collapse come from a small state texture, so a
- * falling building never touches its vertex buffers.
+ * roof tiles and lamps are painted per pixel (the walls in building-fabric.ts, the roofs in roofscape.ts);
+ * damage and collapse come from a small state texture, so a falling building never touches its vertex
+ * buffers.
  */
 import * as T from 'three'
 import { random } from '../util'
 import type { CityId } from './atlas'
+import { signHead, walledFront } from './building-fabric'
+import { cloth, flatRoof, pitched, shell, slab, soffit } from './roofscape'
 
 /** Surface kinds, stored per vertex. */
 export const Face = {
@@ -25,7 +28,17 @@ export const Face = {
   unit: 11,
   /** solar panels and skylights */
   solar: 12,
+  /** awnings and other canvas */
+  cloth: 13,
+  /** domes and barrel vaults */
+  shell: 14,
+  /** the slab under a piece of rooftop plant */
+  pad: 15,
 } as const
+
+/** A wall's face byte also says which way it looks in its building: add one of these to its kind. */
+export const FRONT = 32,
+  BACK = 64
 
 export type RoofKind = 'flat' | 'hip' | 'gable' | 'mansard' | 'barrel' | 'dome'
 export type TowerShape = 'setback' | 'taper' | 'round' | 'oct' | 'slab' | 'twist' | 'terrace'
@@ -51,6 +64,10 @@ export type Theme = {
   towers: TowerShape[]
   crowns: Crown[]
   stilts?: boolean
+  /** share of houses with: window boxes, cooling units on the walls, ivy, paint on the walls */
+  life: [number, number, number, number]
+  /** share of flat roofs that are planted, and that are coated pale */
+  finish: [number, number]
 }
 
 export const themes: Record<CityId, Theme> = {
@@ -71,6 +88,8 @@ export const themes: Record<CityId, Theme> = {
     rise: 0.24,
     towers: ['terrace', 'round', 'setback'],
     crowns: ['garden', 'flat', 'dome'],
+    life: [0.5, 0.07, 0.06, 0],
+    finish: [0.08, 0.16],
   },
   narrows: {
     walls: ['#7d4a43', '#b29660', '#5f7280', '#cfcdc5', '#4e5e52', '#87898a'],
@@ -89,6 +108,8 @@ export const themes: Record<CityId, Theme> = {
     rise: 0.55,
     towers: ['setback', 'slab', 'oct'],
     crowns: ['gable', 'pyramid', 'flat'],
+    life: [0.35, 0, 0.12, 0],
+    finish: [0.12, 0.06],
   },
   saffron: {
     walls: ['#bd9c6e', '#ad8660', '#cdb58c', '#9f7650', '#d3c29c', '#b3916a'],
@@ -107,6 +128,8 @@ export const themes: Record<CityId, Theme> = {
     rise: 0.3,
     towers: ['setback', 'taper', 'oct'],
     crowns: ['wind', 'dome', 'flat'],
+    life: [0.18, 0.12, 0.03, 0],
+    finish: [0, 0.14],
   },
   lumen: {
     walls: ['#8a9aa8', '#bfc5ca', '#535d6b', '#9ea8b1', '#3d4553'],
@@ -125,6 +148,8 @@ export const themes: Record<CityId, Theme> = {
     rise: 0.2,
     towers: ['taper', 'twist', 'round', 'setback', 'oct', 'slab'],
     crowns: ['led', 'spire', 'led', 'flat'],
+    life: [0.05, 0.08, 0, 0.22],
+    finish: [0.16, 0.2],
   },
   delta: {
     walls: ['#8ba493', '#d0cbb8', '#648a84', '#bfa474', '#a9b6a3', '#a9765f'],
@@ -144,6 +169,8 @@ export const themes: Record<CityId, Theme> = {
     towers: ['slab', 'round', 'terrace'],
     crowns: ['garden', 'flat'],
     stilts: true,
+    life: [0.25, 0.14, 0.14, 0.1],
+    finish: [0.22, 0.18],
   },
   vesta: {
     walls: ['#d4d1c9', '#685040', '#bfb9ac', '#7c5d48', '#a5a29b', '#cbc0ab'],
@@ -162,6 +189,8 @@ export const themes: Record<CityId, Theme> = {
     rise: 0.46,
     towers: ['setback', 'oct', 'slab'],
     crowns: ['pyramid', 'gable', 'spire'],
+    life: [0.3, 0, 0.08, 0],
+    finish: [0.05, 0.08],
   },
   ferrum: {
     walls: ['#855244', '#8f5c46', '#6b473c', '#76797b', '#8b7058', '#56585b'],
@@ -180,6 +209,8 @@ export const themes: Record<CityId, Theme> = {
     rise: 0.34,
     towers: ['slab', 'oct', 'setback'],
     crowns: ['flat', 'spire'],
+    life: [0.04, 0.1, 0.07, 0.42],
+    finish: [0, 0.08],
   },
   selene: {
     walls: ['#d9d6cc', '#d3d5d2', '#dbd5c4', '#c8cfd0', '#d8cfc2'],
@@ -198,6 +229,8 @@ export const themes: Record<CityId, Theme> = {
     rise: 0.3,
     towers: ['round', 'terrace', 'taper'],
     crowns: ['dome', 'flat', 'garden'],
+    life: [0.55, 0.08, 0.05, 0],
+    finish: [0.1, 0.34],
   },
   cedar: {
     walls: ['#8f7153', '#88917b', '#bdb6a2', '#6b5747', '#9d8265', '#7f8a83'],
@@ -216,6 +249,8 @@ export const themes: Record<CityId, Theme> = {
     rise: 0.36,
     towers: ['terrace', 'round', 'terrace'],
     crowns: ['garden', 'garden', 'flat'],
+    life: [0.3, 0.03, 0.22, 0],
+    finish: [0.34, 0.05],
   },
   axis: {
     walls: ['#c8c2b4', '#b9b2a3', '#d2cdc1', '#a8a194', '#ada08b'],
@@ -234,6 +269,8 @@ export const themes: Record<CityId, Theme> = {
     rise: 0.26,
     towers: ['setback', 'oct', 'taper', 'slab'],
     crowns: ['spire', 'pyramid', 'dome', 'led'],
+    life: [0.24, 0.02, 0.05, 0],
+    finish: [0.14, 0.08],
   },
 }
 
@@ -363,8 +400,11 @@ function noiseTable() {
 }
 
 const fragmentHead = /* glsl */ `
+#define F_ARCHED ${Face.arched}
 uniform float cityLamps,cityWet,citySeconds,citySnow,cityWall;
 uniform vec3 cityWin,cityTrim,cityShutter,cityLit,cityBase;
+uniform vec4 cityLife;
+uniform vec2 cityRoof;
 uniform highp sampler2DArray bldCol,bldNor;
 uniform vec3 bldMean[${LAYERS}];
 varying vec2 vUV;flat varying vec2 vDim;varying vec4 vPaint;flat varying float vSeed;flat varying vec3 vN;
@@ -393,16 +433,17 @@ float room(vec2 at,vec3 v,vec2 size,float r){
   float c=t==back?.8-.45*step(q.y,1.1)*step(r,fract(q.x*.6+r*7.)):t==far_.y?(d.y<0.?.34:1.15):.6;
   return c*(.55+.75*exp(-length(vec2(q.x-size.x*(.25+.5*r),q.y-size.y*.85))*.6));
 }
-`
+${signHead}`
 
 const surface = /* glsl */ `
 vec3 paint_=vPaint.rgb*vPaint.rgb,alb=paint_,glow=vec3(0.);
 float rough=.86,metal=0.,glassy=0.,ao=1.;
-int kind=int(vPaint.a*255.+.5);
+int code=int(vPaint.a*255.+.5),kind=code&31,side=code>>5;
 float g=gone();
 if(g>0.)discard;
-bool inside=!gl_FrontFacing;
-bool deck=kind==${Face.deck}||kind==${Face.unit},flat_=abs(vN.y)>.97;
+// canvas and leaves have no inside to speak of
+bool inside=!gl_FrontFacing&&kind!=${Face.cloth}&&kind!=${Face.leaf};
+bool deck=kind==${Face.deck}||kind==${Face.unit}||kind==${Face.pad},flat_=abs(vN.y)>.97;
 vec2 uv=vUV,px=max(fwidth(uv),vec2(1e-3));
 float L=vDim.x,top=vDim.y,y=deck?vRest.y-vBody.x:uv.y,seed=vSeed;
 // the surface in metres, and which way it lies in the world
@@ -433,6 +474,8 @@ else if(kind==${Face.tiles}){
   if(mat==7)base_=.5;
 }else if(kind==${Face.metal}){mat=7;base_=.42;relief=.3;}
 else if(kind==${Face.deck}){float l=luma(paint_);mat=l<.075?9:l<.24?8:4;}
+else if(kind==${Face.pad})mat=4;
+else if(kind==${Face.shell}){if(luma(paint_)>.33){mat=0;chroma=.15;}}
 else if(kind==${Face.plain})mat=flat_?4:luma(paint_)>.5?0:wallMat;
 if(mat==1){chroma=.75;relief=1.;}
 else if(mat==3||mat==2){chroma=.45;relief=.8;}
@@ -454,104 +497,14 @@ else if(mat>=0&&!inside){
   }else rough=base_;
 }
 
-if(inside){
+if(inside&&kind==${Face.tiles}){
+  ${soffit}
+}else if(inside){
   alb=mix(vec3(.16,.15,.14),alb*.45,.35)*(.55+.7*vn(uv*.6+seed*9.));
   alb*=1.-.55*line(mod(y,floorH),0.,.2,px.y);
   ao=.55;
 }else if(walled){
-  float near=1.-clamp(px.y*5.,0.,1.);
-  alb*=.86+.24*grime;
-  float bays=max(1.,floor(L/cityWin.y+.5)),cw=L/bays,ci=floor(uv.x/cw),lx=uv.x-ci*cw;
-  float fi=floor(y/floorH),ly=y-fi*floorH;
-  float fits=step((fi+1.)*floorH,top+.75)*step(1.7,L)*step(0.,y);
-  vec2 key=vec2(ci+floor(seed*811.),fi+floor(seed*97.));
-  float r=h21(key),r2=h21(key+19.7),r3=h21(key+43.1);
-  float ww=min(cityWin.x,cw-.5)*.5;
-  vec2 lo=vec2(cw*.5-ww,floorH*.27),hi=vec2(cw*.5+ww,floorH*.82);
-  bool shop=fi<.5&&fract(seed*7.3)>.45;
-  if(shop){lo=vec2(.3,.25);hi=vec2(cw-.3,floorH*.74);}
-  vec2 p=vec2(lx,ly),q=px;
-  float win=box(p,lo,hi,q),frame=box(p,lo-.13,hi+.13,q);
-  float arched=kind==${Face.arched}&&!shop?1.:0.,cy=hi.y-ww;
-  if(arched>0.){
-    float d=length(vec2(lx-cw*.5,max(ly-cy,0.)));
-    win*=clamp((ww-d)/q.x+.5,0.,1.);frame*=clamp((ww+.16-d)/q.x+.5,0.,1.);
-  }
-  // the glass sits back from the face of the wall, and the sun only partly reaches it
-  float deep=shop?.3:cityWall>2.5?.34:.22;
-  vec2 p2=CLOSE?p-vt.xy/max(vt.z,.3)*deep:p;
-  float seen=CLOSE?box(p2,lo,hi,q):win;
-  if(CLOSE&&arched>0.)seen*=clamp((ww-length(vec2(p2.x-cw*.5,max(p2.y-cy,0.))))/q.x+.5,0.,1.);
-  float sunIn=st.z>0.?(CLOSE?box(p2+st.xy/max(st.z,.2)*deep,lo,hi,q+.03):.8):0.;
-  float mull=0.;
-  if(CLOSE){
-    mull=max(line(p2.x,cw*.5,.035,px.x),line(p2.y,mix(lo.y,hi.y,.64),.03,px.y));
-    mull=max(mull,(box(p2,lo,hi,q)-box(p2,lo+.08,hi-.08,q)));
-  }
-  vec3 trim=cityTrim*.82;
-  // stains washed down below each sill, and patched render here and there
-  float drip=!CLOSE?0.:box(vec2(lx,ly),vec2(lo.x-.05,lo.y-1.5),vec2(hi.x+.05,lo.y-.2),q)*smoothstep(lo.y-1.5,lo.y-.2,ly);
-  if(drip*fits>.01)alb*=1.-.26*drip*vn(vec2(uv.x*7.,y*.8+seed*31.))*(1.-far_*.6);
-  alb=mix(alb,trim*(.85+.2*grime),max(0.,frame-win)*fits);
-  alb=mix(alb,trim*1.12,box(p,vec2(lo.x-.2,lo.y-.2),vec2(hi.x+.2,lo.y-.06),q)*fits);
-  alb*=1.-.55*box(p,vec2(lo.x-.15,lo.y-.42),vec2(hi.x+.15,lo.y-.2),q)*fits*(1.-far_);
-  alb*=1.-.3*box(p,vec2(lo.x-.13,hi.y+.13),vec2(hi.x+.13,hi.y+.24),q)*fits*(1.-far_)*(1.-arched);
-  float shut=0.;
-  if(!shop&&fract(seed*3.7)>.45){
-    float swing=h21(key+71.);
-    float sh=max(box(p,vec2(lo.x-ww-.06,lo.y),vec2(lo.x-.06,hi.y-.1),q),box(p,vec2(hi.x+.06,lo.y),vec2(hi.x+ww+.06,hi.y-.1),q));
-    shut=sh*fits*step(.2,r2);
-    alb=mix(alb,cityShutter*(.55+.5*swing+.3*step(.5,fract(ly*9.))*near),shut);
-    bump.y+=shut*(fract(ly*9.)-.5)*near;
-  }
-  float lit=step(1.-.3*cityLamps,fract(r*7.31+r2));
-  if(shop)lit=step(.35,r)*step(.05,cityLamps);
-  // what is behind the glass: a dark room, blinds or curtains
-  vec3 pane=mix(vec3(.012,.018,.024),vec3(.05,.065,.08),r2);
-  float cloth=0.;
-  if(!shop){
-    if(r3<.28){
-      float drop=mix(hi.y,lo.y,.25+.7*h21(key+5.));
-      cloth=step(drop,p2.y);
-      pane=mix(pane,mix(vec3(.34,.32,.27),vec3(.16,.17,.18),step(.65,r2))*(.8+.2*mix(.5,step(.45,fract(p2.y*11.)),near)),cloth);
-    }else if(r3<.55){
-      float open_=.12+.5*h21(key+9.);
-      cloth=step(ww*(1.-open_),abs(p2.x-cw*.5))*step(.15,abs(p2.x-cw*.5));
-      vec3 fabric=mix(vec3(.3,.26,.2),r2>.5?vec3(.24,.09,.07):vec3(.12,.18,.22),step(.55,h21(key+13.)));
-      pane=mix(pane,fabric*(.75+.25*mix(.5,sin(p2.x*38.),near)),cloth);
-    }
-  }else{
-    pane=mix(vec3(.035,.032,.03),vec3(.24,.18,.13),vn(vec2(p2.x*2.4,p2.y*3.))*.7);
-  }
-  float open_=seen*(1.-mull*(1.-far_));
-  float shade=mix(.5,1.,sunIn)*(1.-.35*smoothstep(hi.y-.5,hi.y,p2.y));
-  // the sides of the opening: sill lit from above, lintel in shadow
-  vec3 reveal=alb*(p2.y<lo.y?1.15:p2.y>hi.y?.28:.55)*mix(.7,1.,sunIn);
-  vec3 opening=mix(reveal,mix(trim*.7*shade,pane*shade,open_),mix(seen,1.,far_));
-  float cover_=win*fits*(1.-shut);
-  alb=mix(alb,opening,cover_);
-  float glassHere=cover_*mix(open_,.8,far_);
-  glassy=glassHere*(shop?.75:1.)*(1.-.7*cloth)*mix(.55,1.,sunIn);
-  // no two panes lie quite flat, so the sky breaks up across a wall of them
-  bump=mix(bump,(vec2(r2,r3)-.5)*.09,cover_*seen);
-  rough=mix(rough,.06,glassy);
-  if(cloth>0.)rough=mix(rough,.5,cover_*cloth);
-  float inner=.75;
-  if(CLOSE&&lit>0.&&mpx<.2)inner=room(p2,vt,vec2(cw,floorH),r);
-  inner*=1.-.45*cloth;
-  glow+=cover_*mix(seen,.8,far_)*lit*cityLit*(.25+.75*r2*r2)*(shop?1.7:1.)*cityLamps*1.1*inner*(1.-.7*mull*(1.-far_));
-  if(shop){
-    float awn=box(p,vec2(.15,floorH*.76),vec2(cw-.15,floorH*.95),q)*step(y,floorH);
-    alb=mix(alb,mix(cityShutter*1.3,cityTrim*.7,step(.5,fract(uv.x*1.4))*step(fract(seed*11.),.5))*(.7+.3*(ly-floorH*.76)/(floorH*.19)),awn);
-    glassy*=1.-awn;glow*=1.-awn;
-  }
-  // cornice and floor course, each with the shadow it throws
-  alb=mix(alb,trim*.95,line(y,top-.16,.16,px.y)*.85);
-  alb*=1.-.4*line(y,top-.48,.16,px.y);
-  if(fract(seed*13.1)>.5){
-    alb=mix(alb,trim*.85,line(ly,0.,.07,px.y)*step(floorH,y));
-    alb*=1.-.3*line(ly,floorH-.14,.07,px.y);
-  }
+${walledFront}
 }else if(kind==${Face.ribbon}){
   alb*=.88+.2*grime;
   float ly=mod(y,floorH),fi=floor(y/floorH),has=step((fi+1.)*floorH,top+.9)*step(0.,y);
@@ -562,18 +515,31 @@ if(inside){
   float sunIn=st.z>0.?box(p3,a,b,px+.03):0.;
   float cell=floor(p2.x/cityWin.y),r=h21(vec2(cell+seed*311.,fi)),run=h21(vec2(floor(cell/3.),fi+seed*53.)),r2=h21(vec2(cell,fi*3.+seed*17.));
   float mull=line(mod(p2.x,cityWin.y),cityWin.y*.5,.05,px.x)*(1.-far_);
-  vec3 pane=mix(vec3(.012,.025,.04),vec3(.06,.1,.14),r*.7);
   float blind=step(.6,r2)*step(floorH*(.86-.5*fract(r2*7.)),p2.y);
-  pane=mix(pane,vec3(.26,.25,.23)*(.85+.15*step(.45,fract(p2.y*9.))),blind);
-  pane*=mix(.55,1.,sunIn);
+  // the sides of the opening take the wall's colour as it was before the streaks
   vec3 reveal=alb*(p2.y<a.y?1.1:.35);
-  alb*=1.-.3*vn(vec2(uv.x*4.,y*.5+seed*7.))*box(vec2(uv.x,ly),vec2(0.,floorH*.04),vec2(L,floorH*.3),px)*(1.-far_);
-  alb=mix(alb,mix(reveal,mix(pane,cityTrim*.35,mull),mix(seen,1.,far_)),win);
-  glassy=win*mix(seen*(1.-mull),.85,far_)*(1.-.7*blind)*mix(.55,1.,sunIn);
+  // streaks on the band under the glass
+  float under=box(vec2(uv.x,ly),vec2(0.,floorH*.04),vec2(L,floorH*.3),px);
+  if(under>0.)alb*=1.-.3*vn(vec2(uv.x*4.,y*.5+seed*7.))*under*(1.-far_);
+  // the glass itself: between the windows there is only wall
+  if(win>0.){
+    vec3 pane=mix(vec3(.012,.025,.04),vec3(.06,.1,.14),r*.7);
+    pane=mix(pane,vec3(.26,.25,.23)*(.85+.15*step(.45,fract(p2.y*9.))),blind);
+    pane*=mix(.55,1.,sunIn);
+    alb=mix(alb,mix(reveal,mix(pane,cityTrim*.35,mull),mix(seen,1.,far_)),win);
+    glassy=win*mix(seen*(1.-mull),.85,far_)*(1.-.7*blind)*mix(.55,1.,sunIn);
+  }
   float lit=step(1.-.34*cityLamps,mix(r,run,.7));
+  // near enough, the floor behind shows by day: its ceiling and back wall
+  if(CLOSE&&mpx<.07&&lit<.5&&win>0.)alb+=vec3(.05,.047,.042)*room(vec2(mod(p2.x,cityWin.y*2.),p2.y),vt,vec2(cityWin.y*2.,floorH),r)*win*seen*(1.-mull)*(1.-blind);
   float inner=.75;
-  if(CLOSE&&lit>0.&&mpx<.2)inner=room(vec2(mod(p2.x,cityWin.y*2.),p2.y),vt,vec2(cityWin.y*2.,floorH),r);
+  if(CLOSE&&lit>0.&&mpx<.2&&win>0.)inner=room(vec2(mod(p2.x,cityWin.y*2.),p2.y),vt,vec2(cityWin.y*2.,floorH),r);
   glow+=win*mix(seen*(1.-mull),.9,far_)*lit*mix(cityLit,vec3(1.,.72,.42),step(.55,h21(vec2(seed*71.,fi))))*cityLamps*(.2+.55*r)*inner*1.2;
+  // lit floors are not blank panels: blinds part drawn, and desks and cabinets along the sill
+  if(CLOSE&&mpx<.2&&lit>0.&&win>0.){
+    float stuff=step(p2.y,a.y+(b.y-a.y)*(.16+.26*h21(vec2(floor(p2.x/.85),fi+seed*9.))));
+    glow*=(1.-.55*stuff*win)*(1.-win*blind*(.38+.22*step(.45,fract(p2.y*9.))));
+  }
   alb=mix(alb,cityTrim*.85,line(ly,floorH*.3,.09,px.y)*.7);
   bump=mix(bump,(vec2(r,r2)-.5)*.06,win*seen);
   rough=mix(rough,.07,glassy);
@@ -593,7 +559,7 @@ if(inside){
   bump=(vec2(r,r2)-.5)*.05*glassy;
   float on=step(1.-.27*cityLamps,mix(r,run,.72));
   float inner=.8;
-  if(CLOSE&&on>0.&&mpx<.2)inner=room(vec2(mod(uv.x,cityWin.y*3.),ly),vt,vec2(cityWin.y*3.,floorH),r);
+  if(CLOSE&&on>0.&&mpx<.2&&slab<1.&&mull<1.)inner=room(vec2(mod(uv.x,cityWin.y*3.),ly),vt,vec2(cityWin.y*3.,floorH),r);
   glow+=(1.-slab)*(1.-mull)*on*mix(cityLit,vec3(1.,.68,.36),step(.45,h21(vec2(seed*71.,floor(fi/3.)))))*cityLamps*(.12+.5*r*r)*inner*1.2;
   alb=mix(alb,cityTrim*.8,line(y,top-.3,.3,px.y));
 }else if(kind==${Face.works}){
@@ -613,55 +579,15 @@ if(inside){
   bump*=1.-glassy;
   rough=mix(.55,.08,glassy);metal=.25*(1.-rust);
 }else if(kind==${Face.tiles}){
-  // age: each roof faded its own way, moss on the shaded slopes, streaks and replaced patches
-  float near=1.-clamp(px.x*4.,0.,1.),fade=1.-clamp(mpx*.9,0.,1.);
-  alb*=.72+.34*vn(su*.33+seed*57.)+(CLOSE&&mpx<.4?.22*(vn(su*1.3+seed*13.)-.5):0.);
-  alb*=1.-.13*smoothstep(.45,.85,vn(vec2(su.x*1.1,su.y*.3)+seed*23.));
-  if(mat==7){
-    float rust=smoothstep(.6,.85,vn(vec2(su.x*.9,su.y*.25)+seed*5.));
-    alb=mix(alb,vec3(.16,.09,.055),rust*.45);metal=.35*(1.-rust);
-    bump.x+=sin(su.x*13.)*.3*near;
-  }else{
-    float moss=smoothstep(.55,.8,vn(su*.55+seed*3.)*.75+(CLOSE?vn(su*3.)*.25:.12))*step(fract(seed*7.9),vN.z<0.?.7:.3);
-    alb=mix(alb,vec3(.055,.075,.028),moss*.65);
-    vec2 cell=floor(su/vec2(1.4,1.1)+seed*13.);
-    alb*=1.+(step(.95,h21(cell))*.45-step(h21(cell+7.),.04)*.4)*fade;
-  }
-  // bleached on the ridge, grime in the eaves
-  alb=mix(alb,vec3(luma(alb))*1.45,.35*line(y,top,.22,px.y));
-  // late snow: what the spring sun has not reached yet
-  float snow=citySnow*smoothstep(.52,.64,.12*step(vN.z,0.)+vn(vRest.xz*.07+seed*17.)*.85+vn(vRest.xz*.63)*.15);
-  alb=mix(alb,vec3(.6,.63,.68),snow);
-  bump*=1.-snow*.8;rough=mix(rough,.6,snow);
+${pitched}
 }else if(kind==${Face.deck}){
-  float l=luma(paint_);
-  // big soft blotches, patch repairs, seams and the rings old puddles leave
-  float n=vn(su*.19+seed*21.),n2=vn(su*.8+seed*5.),n3=CLOSE&&mpx<.17?vn(su*3.1):.5;
-  alb*=.78+.3*n+.24*(n2-.5)+.14*(n3-.5);
-  vec2 cell=floor(su/vec2(3.4,2.3)+seed*31.);
-  float patch_=h21(cell);
-  if(patch_>.88)alb=mix(alb,vec3(h21(cell+3.)>.5?.06:.3),.45*box(fract(su/vec2(3.4,2.3)+seed*31.),vec2(.08),vec2(.9),(abs(dx)+abs(dy))/2.8+1e-3));
-  float seams=line(mod(su.x+seed*7.,1.9),.95,.035,max(mpx,1e-3))*(1.-clamp(mpx*2.,0.,1.));
-  alb*=1.-.3*seams*step(.3,fract(seed*3.3));
-  float pud=CLOSE?vn(su*.27+seed*63.)+.18*vn(su*1.1):n+.09;
-  float wet=smoothstep(.76,.82,pud),ring=line(pud,.76,.025,.02);
-  alb*=1.-.18*wet;alb=mix(alb,vec3(.2,.17,.12),ring*.3);
-  rough=mix(rough,.35,wet);bump*=1.-wet;
-  if(vDim.y>0.){
-    // inside the parapet: dirt drifts to the corners and the wall shades one or two sides
-    float e=min(min(uv.x,L-uv.x),min(uv.y,top-uv.y));
-    alb*=1.-.42*exp(-max(e,0.)*2.2)*(.6+.8*n2);
-    float det=wx.x*wy.y-wx.y*wy.x;
-    if(CLOSE&&abs(det)>1e-9){
-      vec2 s=vec2(sunW.x*wy.y-sunW.z*wy.x,sunW.z*wx.x-sunW.x*wx.y)/det;
-      vec2 reach=(ux*s.x+uy*s.y)*.8/max(sunW.y,.2);
-      float in_=box(uv+reach,vec2(0.),vec2(L,top),px+.08);
-      ao*=mix(.5,1.,in_);alb*=mix(.8,1.,in_);
-    }
-  }
-  float snow=citySnow*smoothstep(.62,.78,n);
-  alb=mix(alb,vec3(.58,.61,.66),snow);
-  alb*=mix(1.,.8,cityWet);
+${flatRoof}
+}else if(kind==${Face.shell}){
+${shell}
+}else if(kind==${Face.cloth}){
+${cloth}
+}else if(kind==${Face.pad}){
+${slab}
 }else if(kind==${Face.unit}){
   // two fans under round guards
   float n=L>top*1.45?2.:1.;
@@ -696,6 +622,10 @@ if(inside){
   // foliage is duller than paint
   alb=mix(vec3(luma(alb)),alb,.55)*(.38+.62*n+.25*vn(vRest.xz*5.+vRest.y*3.));rough=.95;
   bump=(vec2(vn(vRest.xz*3.1),vn(vRest.zy*2.7))-.5)*1.3;
+  if(CLOSE&&mpx<.09){
+    float facing=abs(dot(normalize((vec4(vNormal,0.)*viewMatrix).xyz),eyeV));
+    if(facing<.55&&vn(vRest.xz*9.+vRest.y*7.)<.8*(1.-facing/.55))discard;
+  }
 }else{
   // terraces, stone and trim: blotched, streaked, and jointed where the slabs are pale and large
   float n=vn(su*.35+seed*21.),n2=vn(su*2.1+vRest.y);
@@ -710,19 +640,26 @@ if(inside){
   if(y>top-.4&&citySnow>0.)alb=mix(alb,vec3(.7,.74,.8),citySnow*smoothstep(.5,.7,n)*.8);
   alb=mix(alb,alb*.65,cityWet);
 }
+// the snow lies on whatever faces the sky
+if(citySnow>0.&&!inside&&vN.y>.97&&(kind==${Face.unit}||kind==${Face.metal}||kind==${Face.plain}||kind==${Face.solar})){
+  float cover=smoothstep(.34,.46,vn(vRest.xz*.9+seed*7.)*.7+vn(vRest.xz*3.3)*.3)*citySnow;
+  alb=mix(alb,vec3(.66,.7,.77),cover);rough=mix(rough,.6,cover);metal*=1.-cover;glassy*=1.-cover;bump*=1.-cover;
+}
 if(!inside&&!deck&&kind!=${Face.lamp}&&!flat_){
   // weather: sunny sides bleach, shaded sides hold the damp, and no two houses age alike
   float sunny=clamp(vN.z*.5+.5,0.,1.);
   alb=mix(alb,vec3(luma(alb))*1.12+.012,.22*sunny*fract(seed*23.3)*(1.-glassy));
   alb*=mix(vec3(1.),vec3(1.06,1.,.92),(fract(seed*41.7)-.5)*1.6*(1.-glassy));
-  if(kind!=${Face.tiles}&&kind!=${Face.glass}&&CLOSE){
-    alb*=1.-.2*smoothstep(.5,.9,vn(vec2(uv.x*1.9,y*.16)+seed*67.))*smoothstep(3.2,.2,top-y)*(1.-glassy);
+  if(kind!=${Face.tiles}&&kind!=${Face.glass}&&kind!=${Face.cloth}&&kind!=${Face.shell}&&CLOSE){
+    if(top-y<3.2)alb*=1.-.2*smoothstep(.5,.9,vn(vec2(uv.x*1.9,y*.16)+seed*67.))*smoothstep(3.2,.2,top-y)*(1.-glassy);
     vec2 cell=floor(su/vec2(2.3,1.7)+seed*19.);
     if(h21(cell)>.93)alb*=1.+(h21(cell+5.)-.45)*.45*(1.-glassy)*(1.-far_);
   }
 }
 // grounded: a splashed plinth where the wall meets the pavement, warm spill from street lamps at night
 if(!inside&&!deck){
+  // the soft dark under an eave or coping
+  if(walled)ao*=mix(.74,1.,smoothstep(0.,.85,top-y));
   if(!flat_&&kind!=${Face.tiles}&&kind!=${Face.lamp}){
     float plinth=box(vec2(.5,y),vec2(0.,-9.),vec2(1.,.55),vec2(1.,px.y));
     if(CLOSE&&plinth>0.)alb=mix(alb,vec3(.14,.13,.115)*(.7+.6*vn(su*2.3)),plinth*.6);
@@ -732,6 +669,15 @@ if(!inside&&!deck){
     ao*=mix(.62,1.,smoothstep(-.3,3.,y));
   }
   glow+=cityBase*alb*cityLamps*exp(-max(y,0.)*.3)*.55;
+}
+// glass gives back the sky, and under it the roofline across the way
+if(CLOSE&&glassy>0.&&!inside){
+  vec3 gn=normalize(vN+surfT*bump.x+surfB*bump.y),R=reflect(-eyeV,gn);
+  float round_=atan(R.z,R.x),skyline=.05+.24*vn(vec2(round_*6.+seed*3.,.5))*vn(vec2(round_*17.,7.5));
+  vec3 across=vec3(.024,.022,.022)*(.6+1.4*step(.7,vn(vec2(round_*40.,R.y*34.))));
+  vec3 above=mix(vec3(.32,.37,.45),vec3(.13,.22,.42),smoothstep(.08,.7,R.y));
+  float fres=.2+.8*pow(1.-clamp(dot(eyeV,vN),0.,1.),4.);
+  glow+=glassy*mix(across,above,smoothstep(skyline-.012,skyline+.012,R.y))*fres*(1.-.85*cityLamps)*(1.-.6*cityWet);
 }
 alb*=mix(1.,.82,cityWet);
 rough=mix(rough,rough*.55,cityWet);
@@ -779,6 +725,8 @@ export function makeFacades(
     cityShutter: { value: colour(theme.shutter) },
     cityLit: { value: colour(theme.lit) },
     cityBase: { value: colour('#ffae62') },
+    cityLife: { value: new T.Vector4(...theme.life) },
+    cityRoof: { value: new T.Vector2(...theme.finish) },
     cityNoise: { value: noise },
     bldCol: { value: col.texture },
     bldNor: { value: nor.texture },
@@ -826,6 +774,8 @@ export function makeFacades(
     })
   }
   depth.customProgramCacheKey = () => 'metro-facade-depth'
+  // Both sides cast, so a lit wall would shade itself in stripes: the map's depth is set back a little.
+  Object.assign(depth, { polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 4 })
   return {
     material,
     /** for tiles whose pixels are too big for any of the fine work */

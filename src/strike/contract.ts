@@ -38,11 +38,22 @@ export interface Scenery {
   dispose(): void
 }
 
+export type Footing = 'pavement' | 'zebra' | 'lane' | 'ground'
 /** Walkable or drivable polyline network. */
 export interface Paths {
   nodes: { x: number; z: number }[]
   /** node index -> neighbours */
   links: number[][]
+  /**
+   * Walking links that cross a road on a zebra, as `from>to` in both directions. Their ends stand 1.9 m back
+   * from the kerb. Where this is absent, people may walk every link without looking.
+   */
+  crossings?: Set<string>
+  /** Actual surface under a foot, independent of the coarser terrain grid used by vehicles. */
+  footing?(x: number, z: number): Footing
+  footHeight?(x: number, z: number, surface?: Footing): number
+  /** For a driver entering node i from links[i][j], metres to the near edge of the zebra. */
+  stopLines?: number[][]
 }
 export interface City extends Scenery {
   /** Ground height at a point; below 0 is water. */
@@ -111,6 +122,7 @@ export type CraftName =
   | 'warden' // the player's surveillance drone
   | 'quad' // small enemy quadcopter
   | 'raider' // enemy one-way attack drone
+  | 'lifter' // civil rescue heavy-lift hexacopter with an underslung winch
   | 'car'
   | 'van'
   | 'pickup'
@@ -162,13 +174,32 @@ export type Cue =
   | 'win'
   | 'samWarning'
   | 'bombAway'
+/** What a low camera can hear of the street. World metres. */
+export interface Nearby {
+  /** The listening camera; only its world matrix is read */
+  camera: { matrixWorld: { elements: ArrayLike<number> } }
+  /** Surface height; below 0 is water */
+  height(x: number, z: number): number
+  /**
+   * Vehicles about; the closest few that are moving are heard. Pass the same object for the same vehicle
+   * each time: a voice follows its vehicle by that.
+   */
+  cars?: readonly { x: number; y?: number; z: number; speed: number; dead?: boolean }[]
+  /** 1 at night, 0 by day */
+  night?: number
+  /** 1 for the main view, less for the small rear monitor */
+  level?: number
+}
 export interface Sound {
   /** Must be called from a click. */
   start(): void
   cue(name: Cue, volume?: number, pan?: number): void
   /** Queues radio speech with squelch; resolves when it ends. Always also shown as a caption by the HUD. */
   say(line: RadioLine): Promise<void>
-  engine(kind: 'drone' | 'jet' | 'none', throttle: number, speed: number): void
+  /** `onboard` only matters to Kite 6: its own camera rather than the chase camera */
+  engine(kind: 'drone' | 'jet' | 'kite' | 'none', throttle: number, speed: number, onboard?: boolean): void
+  /** Call every frame while a low camera is up. It fades away by itself when the calls stop. */
+  nearby?(scene: Nearby | null): void
   ambience(kind: 'city' | 'sea' | 'storm' | 'none'): void
   music(mood: 'watch' | 'hunt' | 'strike' | 'calm' | 'none'): void
   volume(kind: 'master' | 'voice' | 'music' | 'effects', value: number): void

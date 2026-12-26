@@ -1,0 +1,237 @@
+/* The camera uses the same optical frame as the mission HUD, with no marks on the saved image. */
+.strike-hud .fp-view {
+  position: absolute;
+  inset: 0;
+  color: #fff;
+  text-shadow: 0 1px 4px #000d;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: clamp(16px, 3.2vw, 60px);
+  font-size: clamp(13px, 1.04vw, 22px);
+  background: linear-gradient(#0007, transparent 18% 82%, #0007);
+}
+.strike-hud .fp-top,
+.strike-hud .fp-keys,
+.strike-hud .fp-keys span {
+  display: flex;
+  align-items: center;
+}
+.strike-hud .fp-top {
+  justify-content: space-between;
+  align-items: start;
+}
+.strike-hud .fp-readings {
+  text-align: right;
+}
+.strike-hud :is(.fp-lens, .fp-name) {
+  font-size: 1.35em;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+.strike-hud :is(.fp-params, .fp-tag) {
+  font: 500 0.85em/1.9 var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.085em;
+}
+.strike-hud .fp-keys {
+  align-self: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.85em 1.35em;
+  background: #081015cb;
+  border: 1px solid #ffffff30;
+  border-radius: 3px;
+  padding: 0.8em 1.25em;
+}
+.strike-hud .fp-keys span {
+  gap: 0.46em;
+  white-space: nowrap;
+  font-size: 0.94em;
+}
+.strike-hud .fp-keys kbd {
+  color: #ffd099;
+  font-weight: 600;
+}
+.strike-hud .fp-note {
+  position: absolute;
+  top: 22%;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #081015dd;
+  padding: 0.7em 1.25em;
+  border-left: 2px solid #ffc27a;
+}
+.strike-hud .fp-grid {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(to right, #fff6 1px, transparent 1px) 0 0/33.3333% 100%,
+    linear-gradient(to bottom, #fff6 1px, transparent 1px) 0 0/100% 33.3333%;
+}
+.strike-hud .fp-clean {
+  background: none;
+}
+.strike-hud .fp-clean :is(.fp-top, .fp-grid, .fp-keys) {
+  visibility: hidden;
+}
+.strike-hud .fp-roll,
+.strike-hud .fp-menu,
+.mr-home .fp-tools,
+.mr-home .fp-controls,
+.mr-home .fp-previews,
+.mr-home .fp-track,
+.mr-home .fp-tip {
+  display: flex;
+  align-items: center;
+}
+.strike-hud .fp-menu,
+.mr-home .fp-tools,
+.mr-home .fp-track {
+  justify-content: space-between;
+  gap: 1em;
+}
+.mr-home .fp-tip {
+  gap: 0.55em;
+  color: #cad1d6;
+  flex-wrap: wrap;
+  font-size: 0.88em;
+}
+.mr-home .fp-tip kbd {
+  font-family: var(--mono);
+  color: var(--sand);
+  padding-left: 0.65em;
+}
+.mr-home .fp-tip kbd:first-child {
+  padding-left: 0;
+}
+.mr-home .fp-menu .mr-secondary,
+.mr-home .fp-album .mr-secondary {
+  min-height: 2.92em;
+  padding: 0.65em 1em;
+}
+.mr-home .fp-album {
+  display: flex;
+  flex-direction: column;
+  gap: 1em;
+  padding-block: 2.4vh;
+}
+.mr-home .fp-album .mr-heading {
+  font-size: 2.35em;
+}
+.mr-home .fp-roll {
+  gap: 0.8em;
+}
+.mr-home .fp-controls {
+  gap: 0.7em;
+  flex-wrap: wrap;
+}
+.mr-home .fp-preview {
+  background: #030608;
+  border: 1px solid #ffffff21;
+  height: clamp(200px, calc(100vh - var(--header) - 19em), 67vh);
+  position: relative;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  isolation: isolate;
+}
+.mr-home .fp-image {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  position: absolute;
+  inset: 0;
+}
+.mr-home .fp-previews {
+  gap: 0.5em;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #76654e transparent;
+  padding: 0.3em 0.1em;
+}
+.mr-home .fp-pic {
+  width: 7em;
+  flex-shrink: 0;
+  padding: 2px;
+  border: 1px solid transparent;
+  background: #090d11;
+  opacity: 0.63;
+}
+.mr-home .fp-pic:hover,
+.mr-home .fp-pic[aria-pressed='true'] {
+  opacity: 1;
+  border-color: var(--sand);
+}
+.mr-home .fp-pic img {
+  width: 100%;
+  aspect-ratio: 1.6;
+  display: block;
+  object-fit: cover;
+}
+.mr-home .fp-album .mr-subhead {
+  font-size: 1.55em;
+}
+.mr-home .fp-alert {
+  color: var(--sand);
+  font: 500 0.87em var(--mono);
+}
+.mr-home .fp-save {
+  color: var(--sand);
+}
+.mr-home .fp-empty {
+  justify-self: start;
+  align-self: end;
+  max-width: 31em;
+  margin: clamp(1em, 4vw, 3.4em);
+  line-height: 1.6;
+  text-wrap: balance;
+  color: var(--fg);
+  text-shadow: 0 2px 3px #050709;
+}
+.mr-home .fp-preview:has(.fp-empty) {
+  background: linear-gradient(to top right, #070b0ff5 8%, #091115af 34%, #09111511 70%);
+  border-color: #fff3;
+}
+.mr-home .fp-preview > .mr-photo {
+  z-index: -2;
+}
+.mr-home .fp-preview:has(.fp-empty):before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(to top right, #070b0ff5 9%, #091115bc 36%, transparent 73%);
+}
+.mr-home .fp-album .fp-topline {
+  justify-content: start;
+}
+.mr-home .fp-badges {
+  display: flex;
+  gap: 4px;
+}
+.mr-home .fp-badges i {
+  height: 1.12em;
+  width: 5px;
+  background: #9db1c752;
+  transform: skewX(-18deg);
+}
+.mr-home .fp-badges .taken {
+  background: var(--sand);
+}
+@media (max-width: 1024px) {
+  .mr-home .fp-tools {
+    align-items: start;
+    flex-wrap: wrap;
+  }
+  .mr-home .fp-menu .mr-secondary {
+    font-size: 0.87em;
+  }
+}
+@media (max-width: 685px) {
+  .mr-home .fp-track,
+  .mr-home .fp-menu {
+    flex-wrap: wrap;
+  }
+}

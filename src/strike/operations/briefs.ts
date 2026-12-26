@@ -15,6 +15,10 @@ export type Beat =
   | { kind: 'link'; at: Stop; label: string; pulses: number }
   | { kind: 'airlift'; at: number; raiders: number; label: string }
   | { kind: 'choice' }
+  | { kind: 'locate'; at: number; label: string; sensor: Sensor }
+  | { kind: 'signal'; at: number; label: string; pattern: string }
+  | { kind: 'lifeline'; at: number; label: string; count: number; wind: number }
+  | { kind: 'winch'; at: number; label: string; wind: number }
 
 export type Operation = {
   number: number

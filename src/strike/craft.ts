@@ -4,6 +4,7 @@ import { fighter, interceptor } from './craft/jets'
 import { quad, raider, warden } from './craft/drones'
 import { gun } from './craft/gun'
 import { launcher, radar, truck } from './craft/heavy'
+import { lifter } from './craft/lifter'
 import { Rig, type Style } from './craft/rig'
 import { car, paints, scooter } from './craft/road'
 import { corvette, ferry, freighter, skiff } from './craft/ships'
@@ -11,6 +12,7 @@ export { fighterPoints } from './craft/jets'
 export { gunPoints } from './craft/gun'
 export { turretPoint } from './craft/heavy'
 export { corvetteGun } from './craft/ships'
+export { lifterMounts } from './craft/lifter'
 
 type Entry = { key: string; make: () => Style; tint?: string }
 const cars = ['sedan', 'hatch', 'suv']
@@ -20,6 +22,7 @@ const plain: Partial<Record<CraftName, () => Style>> = {
   warden,
   quad,
   raider,
+  lifter,
   scooter,
   truck,
   launcher,

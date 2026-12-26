@@ -97,11 +97,8 @@ export function makeDefence(
     sound.cue('samWarning', 0.14)
     if (raids.length === 1) {
       if (!quiet()) stage.say(serial === 1 && op.number === 1 ? 'firstWave' : 'droneInbound')
-      hud.toast(
-        quiet() ? 'Signal contact  ·  T to track, hold J to jam' : 'Incoming drone  ·  T to track',
-        'warn',
-        3,
-      )
+      // The live task line changes as soon as T is pressed. A timed toast would keep asking
+      // for T after the pilot has already acquired the contact.
     }
   }
   const active = () => raids.filter((r) => r.alive && r.u.target.hp > 0)
@@ -171,10 +168,11 @@ export function makeDefence(
     }
   }
   /** Run after collision resolution, so a drone destroyed this frame counts exactly once. */
-  function collect() {
+  function collect(onContact?: (t: Target, reason: 'hit' | 'jam' | 'lost', victim: Target) => void) {
     for (let i = raids.length - 1; i >= 0; i--) {
       const r = raids[i]
       if (r.u.target.hp > 0) continue
+      onContact?.(r.u.target, r.alive ? 'hit' : r.jam >= 1 ? 'jam' : 'lost', r.victim)
       if (r.alive) hits++
       for (const shot of stage.combat.shots) if (shot.target === r.u.target) shot.alive = false
       stage.remove(r.u)

@@ -4,12 +4,15 @@ import { clamp, lerp, random, smooth } from '../util'
 import type { CityId, CitySpec } from './atlas'
 import type { City, Paths } from '../contract'
 import type { Lot, MetroPlan, Point } from './atlas'
+import { clearance } from './clearance'
 
 /** Terrain grid spacing and occupancy grid spacing, metres. */
 export const CELL = 16
 export const FINE = 4
 /** Road surface above the ground grid. */
 export const LIFT = 0.12
+export const PAVING = 0.075
+export const roadLift = (k: number) => 0.122 + (k % 5) * 0.0035
 export const HALF = { street: 6.5, avenue: 9 } as const
 /** Buildings per city, as a share of each city's own target. */
 const DENSE = 1.45
@@ -66,6 +69,10 @@ export type Layout = MetroPlan & {
   trees: Float32Array
   /** Parked cars with their ground height */
   parked: City['parked']
+  /** Zebra crossings of each street, metres from its `a` node */
+  zebras: number[][]
+  /** Road node of a dead end with a turning circle, and its radius */
+  turning: Map<number, number>
   water(x: number, z: number): number
   /** Terrain without bridge decks */
   ground(x: number, z: number): number
@@ -1160,51 +1167,427 @@ function weave(segs: Seg[], anchors: Point[]) {
   return { net, edges: kept }
 }
 
-/** Pavements on both sides of every street, joined round corners and across the roadway. */
-function pavements(roads: Paths, edges: Edge[]) {
+/** A street leaving a road node. `trim` is how far out its own surface starts, short of the junction. */
+export type Arm = {
+  edge: number
+  dx: number
+  dz: number
+  half: number
+  walk: number
+  len: number
+  trim: number
+}
+/** Where the edge of arm `i` (its right-hand side as angles grow) meets that of the next arm `j`. */
+export function meet(x: number, z: number, i: Arm, j: Arm, ri: number, rj: number) {
+  const nix = -i.dz,
+    niz = i.dx,
+    njx = -j.dz,
+    njz = j.dx
+  const det = -i.dx * j.dz + j.dx * i.dz
+  if (Math.abs(det) < 0.22) {
+    // Nearly one straight kerb, or two streets leaving almost together.
+    const along = i.dx * j.dx + i.dz * j.dz > 0 ? 22 : 0
+    return {
+      t: along,
+      s: along,
+      x: x + (nix * ri - njx * rj) / 2 + i.dx * along,
+      z: z + (niz * ri - njz * rj) / 2 + i.dz * along,
+    }
+  }
+  const rx = -njx * rj - nix * ri,
+    rz = -njz * rj - niz * ri,
+    t = (-rx * j.dz + j.dx * rz) / det,
+    s = (i.dx * rz - i.dz * rx) / det
+  return { t, s, x: x + nix * ri + i.dx * t, z: z + niz * ri + i.dz * t }
+}
+/** Every street stops short of its junctions. The paint and the walkers both work from these numbers. */
+export function junctions(roads: Paths, edges: Edge[]) {
+  const arms: Arm[][] = roads.nodes.map(() => [])
+  const trims = edges.map(() => [0, 0]),
+    crowded = edges.map(() => [false, false])
+  edges.forEach((e, k) => {
+    for (const [from, to] of [
+      [e.a, e.b],
+      [e.b, e.a],
+    ]) {
+      const a = roads.nodes[from],
+        b = roads.nodes[to],
+        len = Math.hypot(b.x - a.x, b.z - a.z)
+      arms[from].push({
+        edge: k,
+        dx: (b.x - a.x) / len,
+        dz: (b.z - a.z) / len,
+        half: e.half,
+        walk: e.bridge >= 0 ? 2.6 : 3.6,
+        len,
+        trim: 0,
+      })
+    }
+  })
+  roads.nodes.forEach((p, n) => {
+    const list = arms[n].sort((a, b) => Math.atan2(a.dz, a.dx) - Math.atan2(b.dz, b.dx))
+    if (list.length < 2) return
+    list.forEach((i, k) => {
+      const j = list[(k + 1) % list.length],
+        m = meet(p.x, p.z, i, j, i.half + i.walk, j.half + j.walk)
+      i.trim = Math.max(i.trim, m.t)
+      j.trim = Math.max(j.trim, m.s)
+    })
+    for (const a of list) {
+      const room = Math.min(30, a.len * 0.47),
+        end = edges[a.edge].a === n ? 0 : 1
+      // Where there is no room to stop short, the street runs into its neighbour: leave that end unpainted.
+      crowded[a.edge][end] = a.trim > room + 1
+      a.trim = Math.min(a.trim, room)
+      trims[a.edge][end] = a.trim
+    }
+  })
+  return { arms, trims, crowded }
+}
+
+/** Metres from a kerb to the middle of the pavement, where people walk and wait */
+export const KERB = 1.9
+/** A zebra is this long along the street, and starts a metre past the junction's surface. */
+export const ZEBRA = 3
+/** No point of a street is much further than this from a place to cross, metres along the roads. */
+const BLOCK = 80
+
+/**
+ * Pavements on both sides of every street, joined round corners and dead ends. They cross a road only on a
+ * zebra: `zebras` says where each street has them (metres from its `a` node) and `walks.crossings` which
+ * walking links lie on them, both as `from>to`.
+ */
+function pavements(
+  roads: Paths,
+  edges: Edge[],
+  { arms, trims, crowded }: ReturnType<typeof junctions>,
+  turning: Map<number, number>,
+) {
+  // ---- is a point on a carriageway?
+  const way = edges.map((e) => {
+    const a = roads.nodes[e.a],
+      b = roads.nodes[e.b],
+      l = Math.hypot(b.x - a.x, b.z - a.z)
+    return { x: (b.x - a.x) / l, z: (b.z - a.z) / l }
+  })
+  /** Two streets drawn on top of each other make one carriageway, crossed in one go. */
+  const beside = (j: number, k: number) => Math.abs(way[j].x * way[k].x + way[j].z * way[k].z) > 0.97
+  const { near, onRoad, clear } = clearance(roads.nodes, edges, turning, beside)
+
   const nodes: Point[] = [],
-    links: number[][] = []
-  const add = (x: number, z: number) => (links.push([]), nodes.push({ x, z }) - 1)
+    links: number[][] = [],
+    crossings = new Set<string>()
+  const add = (p: Point) => (links.push([]), nodes.push({ x: p.x, z: p.z }) - 1)
   const join = (a: number, b: number) => {
     if (a === b || links[a].includes(b)) return
     links[a].push(b)
     links[b].push(a)
   }
-  type End = { angle: number; left: number; right: number }
-  const ends: End[][] = roads.nodes.map(() => [])
-  for (const e of edges) {
-    const a = roads.nodes[e.a],
-      b = roads.nodes[e.b],
-      len = Math.hypot(b.x - a.x, b.z - a.z),
-      ux = (b.x - a.x) / len,
-      uz = (b.z - a.z) / len,
-      off = e.half + 1.9,
-      trim = Math.min(off + 1.5, len * 0.42)
-    const at = (s: number, side: number) => add(a.x + ux * s - uz * off * side, a.z + uz * s + ux * off * side)
-    const l0 = at(trim, 1),
-      r0 = at(trim, -1),
-      l1 = at(len - trim, 1),
-      r1 = at(len - trim, -1)
-    join(l0, l1)
-    join(r0, r1)
-    // Seen leaving each junction
-    ends[e.a].push({ angle: Math.atan2(uz, ux), left: l0, right: r0 })
-    ends[e.b].push({ angle: Math.atan2(-uz, -ux), left: r1, right: l1 })
+  const len = edges.map((e) =>
+    Math.hypot(roads.nodes[e.b].x - roads.nodes[e.a].x, roads.nodes[e.b].z - roads.nodes[e.a].z),
+  )
+  /** The point `s` metres along street k, `off` to the side that is plus when seen from its `a` end. */
+  const at = (k: number, s: number, off: number) => {
+    const a = roads.nodes[edges[k].a],
+      b = roads.nodes[edges[k].b],
+      ux = (b.x - a.x) / len[k],
+      uz = (b.z - a.z) / len[k]
+    return { x: a.x + ux * s - uz * off, z: a.z + uz * s + ux * off }
   }
-  for (const list of ends) {
-    list.sort((p, q) => p.angle - q.angle)
-    list.forEach((p, i) => {
-      join(p.left, p.right)
-      join(p.left, list[(i + 1) % list.length].right)
+
+  // ---- corners: per street, side (plus, minus) and end, the node where its pavement starts
+  type Stop = { node: number; s: number }
+  const corner: (Stop | null)[][] = edges.map(() => [null, null, null, null])
+  const slot = (a: Arm, n: number, plus: boolean) => {
+    const end = edges[a.edge].a === n ? 0 : 1
+    // Seen from the far end, left and right change places.
+    return (plus === !end ? 0 : 2) + end
+  }
+  const along = (k: number, p: Point) => {
+    const a = roads.nodes[edges[k].a],
+      b = roads.nodes[edges[k].b]
+    return ((p.x - a.x) * (b.x - a.x) + (p.z - a.z) * (b.z - a.z)) / len[k]
+  }
+  roads.nodes.forEach((p, n) => {
+    const list = arms[n]
+    if (list.length === 1) {
+      // Round the end of a dead end, on its pavement.
+      const a = list[0],
+        r = (turning.get(n) ?? a.half) + KERB,
+        out = Math.atan2(-a.dz, -a.dx),
+        span = turning.has(n) ? Math.PI * 0.86 : Math.PI / 2
+      let last = -1
+      for (let i = 0; i <= 10; i++) {
+        const q = out - span + (i / 10) * span * 2
+        const node = add({ x: p.x + Math.cos(q) * r, z: p.z + Math.sin(q) * r })
+        if (last >= 0 && clear(nodes[last], nodes[node], 0.3, a.edge)) join(last, node)
+        // The first point lies on the arm's minus side, the last on its plus side.
+        if (i === 0 || i === 10) corner[a.edge][slot(a, n, i === 10)] = { node, s: along(a.edge, nodes[node]) }
+        last = node
+      }
+      return
+    }
+    list.forEach((i, k) => {
+      const j = list[(k + 1) % list.length],
+        ri = i.half + KERB,
+        rj = j.half + KERB,
+        m = meet(p.x, p.z, i, j, ri, rj)
+      // Too far out to be a corner: the two streets lie almost on top of each other, or turn like a hairpin.
+      const far = Math.max(ri, rj) * 3
+      if (m.t > i.len * 0.7 || m.s > j.len * 0.7 || Math.hypot(m.x - p.x, m.z - p.z) > far) return
+      if (onRoad(m.x, m.z, 0.6)) return
+      const node = add(m)
+      corner[i.edge][slot(i, n, true)] = { node, s: along(i.edge, m) }
+      corner[j.edge][slot(j, n, false)] = { node, s: along(j.edge, m) }
     })
+  })
+
+  // ---- zebras
+  const zebras: number[][] = edges.map(() => [])
+  /** Room for a zebra at `s`: both pavements and the way across clear of every other street */
+  const fits = (k: number, s: number) => {
+    if (s < trims[k][0] + ZEBRA / 2 || len[k] - s < trims[k][1] + ZEBRA / 2) return false
+    const off = edges[k].half + KERB
+    for (const d of [-ZEBRA / 2, 0, ZEBRA / 2])
+      if (!clear(at(k, s + d, off), at(k, s + d, -off), 0, k)) return false
+    return !onRoad(at(k, s, off).x, at(k, s, off).z, 0.6) && !onRoad(at(k, s, -off).x, at(k, s, -off).z, 0.6)
   }
-  return { nodes, links }
+  const paint = (k: number, s: number) => {
+    if (zebras[k].length > 3 || zebras[k].some((c) => Math.abs(c - s) < ZEBRA + 2) || !fits(k, s)) return false
+    zebras[k].push(s)
+    return true
+  }
+  edges.forEach((e, k) => {
+    const [from, to] = trims[k]
+    // At every real crossroads, just past the junction's surface.
+    const mark = (n: number, trim: number, tight: boolean) =>
+      arms[n].length > 2 && !tight ? Math.max(0.6, trim) : 0
+    const a = mark(e.a, from, crowded[k][0]),
+      b = mark(e.b, to, crowded[k][1])
+    if (len[k] - a - b <= 11) return
+    if (a) paint(k, a + 1 + ZEBRA / 2)
+    if (b) paint(k, len[k] - b - 1 - ZEBRA / 2)
+  })
+  // Long blocks, bends and ends get one part of the way along, until everywhere is near enough to one.
+  const gap = roads.nodes.map(() => Infinity)
+  /** Shortest way first, so that each node is settled once */
+  const spread = (start: [number, number][]) => {
+    const heap: [number, number][] = []
+    const push = (n: number, d: number) => {
+      if (d >= gap[n] || d > 2 * BLOCK) return
+      gap[n] = d
+      let i = heap.push([d, n]) - 1
+      for (let up = (i - 1) >> 1; i > 0 && heap[up][0] > d; i = up, up = (i - 1) >> 1) heap[i] = heap[up]
+      heap[i] = [d, n]
+    }
+    const pop = () => {
+      const first = heap[0],
+        last = heap.pop()!
+      if (!heap.length) return first
+      let i = 0
+      for (let c = 1; c < heap.length; c = i * 2 + 1) {
+        if (c + 1 < heap.length && heap[c + 1][0] < heap[c][0]) c++
+        if (heap[c][0] >= last[0]) break
+        heap[i] = heap[c]
+        i = c
+      }
+      heap[i] = last
+      return first
+    }
+    start.forEach(([n, d]) => push(n, d))
+    while (heap.length) {
+      const [d, n] = pop()
+      if (d > gap[n]) continue
+      for (const a of arms[n]) {
+        const e = edges[a.edge]
+        push(e.a === n ? e.b : e.a, d + a.len)
+      }
+    }
+  }
+  const reach = (k: number, s: number) =>
+    spread([
+      [edges[k].a, s],
+      [edges[k].b, len[k] - s],
+    ])
+  edges.forEach((_, k) => zebras[k].forEach((s) => reach(k, s)))
+  edges.forEach((e, k) => {
+    if (e.bridge >= 0 || zebras[k].length || len[k] < 16) return
+    if (Math.min(gap[e.a], gap[e.b]) + len[k] / 2 > BLOCK && paint(k, len[k] / 2)) reach(k, len[k] / 2)
+  })
+
+  // ---- the two pavements of each street, with a stop at each zebra
+  const rows = edges.map(() => [new Map<number, number>(), new Map<number, number>()])
+  /** Where each pavement starts and ends, by the same four slots as the corners */
+  const ends = edges.map((): number[] => [])
+  /** Every node of a street's two pavements */
+  const pieces: number[][] = edges.map(() => [])
+  edges.forEach((e, k) => {
+    const off = e.half + KERB
+    for (const side of [0, 1]) {
+      const sign = side ? -1 : 1
+      const stop = (s: number): Stop => ({ node: add(at(k, s, off * sign)), s })
+      const trim = (end: number) => Math.min(Math.max(trims[k][end], off + 1.5), len[k] * 0.42)
+      const a = corner[k][side * 2] ?? stop(trim(0)),
+        b = corner[k][side * 2 + 1] ?? stop(len[k] - trim(1))
+      const chain = [a]
+      for (const s of [...zebras[k]].sort((p, q) => p - q)) {
+        // A corner may stand right where the zebra ends; then it serves as the stop.
+        const near = [a, b].find((c) => Math.abs(c.s - s) < 0.4)
+        const q = near ?? stop(s)
+        rows[k][side].set(s, q.node)
+        if (!near) chain.push(q)
+      }
+      chain.push(b)
+      chain.sort((p, q) => p.s - q.s)
+      pieces[k].push(...chain.map((c) => c.node))
+      ends[k][side * 2] = a.node
+      ends[k][side * 2 + 1] = b.node
+      for (let i = 1; i < chain.length; i++)
+        if (clear(nodes[chain[i - 1].node], nodes[chain[i].node], 0.4)) join(chain[i - 1].node, chain[i].node)
+    }
+  })
+  // Where two streets have no corner of their own, their pavements still meet if nothing lies between.
+  roads.nodes.forEach((_, n) => {
+    const list = arms[n]
+    if (list.length < 2) return
+    list.forEach((i, k) => {
+      const j = list[(k + 1) % list.length],
+        a = ends[i.edge][slot(i, n, true)],
+        b = ends[j.edge][slot(j, n, false)]
+      const p = nodes[a],
+        q = nodes[b]
+      if (Math.hypot(p.x - q.x, p.z - q.z) < 45 && clear(p, q, 0.3)) join(a, b)
+    })
+  })
+  const over = (k: number, s: number) => {
+    const a = rows[k][0].get(s)!,
+      b = rows[k][1].get(s)!
+    join(a, b)
+    crossings.add(`${a}>${b}`)
+    crossings.add(`${b}>${a}`)
+  }
+  edges.forEach((_, k) => zebras[k].forEach((s) => over(k, s)))
+
+  // ---- nobody is stranded: parts that do not meet get one more zebra between them
+  const group = nodes.map((_, i) => i)
+  const top = (i: number) => {
+    while (group[i] !== i) i = group[i] = group[group[i]]
+    return i
+  }
+  links.forEach((list, i) => list.forEach((j) => (group[top(i)] = top(j))))
+  edges.forEach((e, k) => {
+    for (const s of [len[k] / 2, len[k] * 0.3, len[k] * 0.7]) {
+      const off = e.half + KERB,
+        ends = [off, -off].map((o) => {
+          // The pavement stops either side of this spot, where it could be cut in.
+          for (const i of pieces[k])
+            for (const j of links[i]) if (onRow(k, o, s, nodes[i], nodes[j])) return [i, j]
+        })
+      if (!ends[0] || !ends[1] || top(ends[0][0]) === top(ends[1][0]) || !fits(k, s)) continue
+      if (zebras[k].length > 3) continue
+      const cut = ends.map((pair, side) => {
+        const [i, j] = pair!
+        const node = add(at(k, s, side ? -off : off))
+        links[i].splice(links[i].indexOf(j), 1)
+        links[j].splice(links[j].indexOf(i), 1)
+        group.push(node)
+        join(i, node)
+        join(node, j)
+        group[node] = top(i)
+        rows[k][side].set(s, node)
+        pieces[k].push(node)
+        return node
+      })
+      zebras[k].push(s)
+      over(k, s)
+      group[top(cut[0])] = top(cut[1])
+      break
+    }
+  })
+  /** Whether a link is the pavement of street k at sideways position `o`, passing `s` */
+  function onRow(k: number, o: number, s: number, p: Point, q: Point) {
+    const a = at(k, 0, 0),
+      b = at(k, len[k], 0),
+      ux = (b.x - a.x) / len[k],
+      uz = (b.z - a.z) / len[k]
+    const side = (n: Point) => (n.z - a.z) * ux - (n.x - a.x) * uz
+    if (Math.abs(side(p) - o) > 0.3 || Math.abs(side(q) - o) > 0.3) return false
+    const u = along(k, p),
+      v = along(k, q)
+    return Math.min(u, v) < s - 1 && Math.max(u, v) > s + 1
+  }
+
+  // What is still cut off has no pavement to stand on: leave it out, and its paint with it.
+  const size = new Map<number, number>()
+  nodes.forEach((_, i) => size.set(top(i), (size.get(top(i)) ?? 0) + 1))
+  const main = [...size].sort((a, b) => b[1] - a[1])[0][0]
+  const index = new Int32Array(nodes.length).fill(-1)
+  const out: Point[] = []
+  nodes.forEach((p, i) => top(i) === main && (index[i] = out.push(p) - 1))
+  const walks: Paths = { nodes: out, links: out.map(() => []), crossings: new Set() }
+  links.forEach((list, i) => {
+    if (index[i] < 0) return
+    for (const j of list) {
+      walks.links[index[i]].push(index[j])
+      if (crossings.has(`${i}>${j}`)) walks.crossings!.add(`${index[i]}>${index[j]}`)
+    }
+  })
+  zebras.forEach((list, k) => {
+    zebras[k] = list.filter((s) => index[rows[k][0].get(s)!] >= 0)
+  })
+  // A street lying on top of another gets the same paint, or it would cover the zebra.
+  for (const [k, list] of zebras.map((l) => [...l]).entries())
+    for (const s of list) {
+      const c = at(k, s, 0)
+      for (const j of near(c.x, c.z) ?? []) {
+        if (j === k || !beside(j, k) || zebras[j].length > 3) continue
+        const u = along(j, c),
+          q = at(j, u, 0)
+        if (u < 0 || u > len[j] || Math.hypot(q.x - c.x, q.z - c.z) > edges[k].half + 1) continue
+        if (zebras[j].every((v) => Math.abs(v - u) > ZEBRA)) zebras[j].push(u)
+      }
+    }
+  // Keep the same spatial index and paint coordinates as the walk graph. A 4 m
+  // occupancy cell can hold a traffic lane, the kerb and half a pavement at once.
+  walks.footing = (x, z) => {
+    const list = near(x, z)
+    if (!list) return 'ground'
+    let pavement = false,
+      lane = false
+    for (const k of list) {
+      const e = edges[k],
+        a = roads.nodes[e.a],
+        v = way[k]
+      const dx = x - a.x,
+        dz = z - a.z
+      const s = dx * v.x + dz * v.z
+      const side = Math.abs(dx * v.z - dz * v.x)
+      if (s < 0 || s > len[k]) {
+        const r = turning.get(s < 0 ? e.a : e.b) ?? e.half
+        const end = s < 0 ? -s : s - len[k]
+        if (end > r + 4.2) continue
+        const dd = side * side + end * end
+        if (dd < r * r) lane = true
+        else if (dd < (r + 4.2) ** 2) pavement = true
+        continue
+      }
+      if (side < e.half) {
+        for (const c of zebras[k]) if (Math.abs(s - c) <= ZEBRA / 2) return 'zebra'
+        lane = true
+      } else if (side < e.half + 4.2) pavement = true
+    }
+    return lane ? 'lane' : pavement ? 'pavement' : 'ground'
+  }
+  return { walks, zebras }
 }
 
 /** Whether two turned footprints, each grown by `gap`, share any ground. */
 function touching(a: Lot, b: Lot, gap: number) {
   const dx = b.x - a.x,
     dz = b.z - a.z
+  // Farther apart than the two grown half diagonals reach: one of the axes below is sure to part them.
+  const far = Math.hypot(a.w + gap, a.d + gap) / 2 + Math.hypot(b.w + gap, b.d + gap) / 2 + 1e-6
+  if (dx * dx + dz * dz > far * far) return false
   for (const h of [a.heading, a.heading + Math.PI / 2, b.heading, b.heading + Math.PI / 2]) {
     const x = Math.cos(h),
       z = Math.sin(h)
@@ -1446,9 +1829,21 @@ function build(spec: CitySpec): Layout {
   const { net: roads, edges } = weave(segs, corners)
 
   // ---- bridge decks are what the wheels stand on
+  // Every ground query asks every bridge, so each first says how far it can reach at all.
+  const reaches = bridges.map((b) => {
+    const spare = b.half + 0.03 * b.length + 1
+    return {
+      b,
+      x0: Math.min(b.ax, b.bx) - spare,
+      x1: Math.max(b.ax, b.bx) + spare,
+      z0: Math.min(b.az, b.bz) - spare,
+      z1: Math.max(b.az, b.bz) + spare,
+    }
+  })
   const deck = (x: number, z: number) => {
     let best = -1e9
-    for (const b of bridges) {
+    for (const { b, x0, x1, z0, z1 } of reaches) {
+      if (x < x0 || x > x1 || z < z0 || z > z1) continue
       const dx = b.bx - b.ax,
         dz = b.bz - b.az,
         t = ((x - b.ax) * dx + (z - b.az) * dz) / (b.length * b.length)
@@ -1465,11 +1860,10 @@ function build(spec: CitySpec): Layout {
     bits = new Uint8Array(m * m)
   const cell = (v: number) => Math.floor((v + half) / FINE)
   const centre = (i: number) => (i + 0.5) * FINE - half
+  const corner = Int32Array.from({ length: m }, (_, k) => clamp(Math.round((k * FINE) / CELL), 0, n))
   for (let j = 0, i = 0; j < m; j++)
     for (let k = 0; k < m; k++, i++) {
-      const fx = clamp(Math.round((k * FINE) / CELL), 0, n),
-        fz = clamp(Math.round((j * FINE) / CELL), 0, n),
-        v = d[fz * (n + 1) + fx]
+      const v = d[corner[j] * (n + 1) + corner[k]]
       if (v < 30 && water(centre(k), centre(j)) < 14) bits[i] |= Occ.water
       if (def.gap && def.gap(centre(k), centre(j)) < 14) bits[i] |= Occ.water
     }
@@ -1601,7 +1995,10 @@ function build(spec: CitySpec): Layout {
       }
     }
   }
-  wants.sort((a, b) => a.row - b.row || a.order - b.order)
+  // Front row first, then by lot: a row at a time, which is the same order with far fewer comparisons.
+  const sorted = [0, 1, 2].flatMap((row) =>
+    wants.filter((w) => w.row === row).sort((a, b) => a.order - b.order),
+  )
   const lots: Lot[] = []
   const free = (w: Want, hw: number, hd: number) => {
     const c = Math.cos(w.heading),
@@ -1628,7 +2025,35 @@ function build(spec: CitySpec): Layout {
     return false
   }
   // Pavements cut some street corners, so the walkers' own paths are kept open as well.
-  const walks = pavements(roads, edges)
+  const joins = junctions(roads, edges)
+  // A dead end widens into a turning circle where the ground allows it; houses then keep off it.
+  const turning = new Map<number, number>()
+  joins.arms.forEach((list, i) => {
+    if (list.length !== 1) return
+    const p = roads.nodes[i],
+      r = list[0].half * 1.6
+    for (let k = 0; k < 8; k++) {
+      const x = p.x + Math.cos((k / 4) * Math.PI) * (r + 2),
+        z = p.z + Math.sin((k / 4) * Math.PI) * (r + 2)
+      if (bits[cell(z) * m + cell(x)] & (Occ.water | Occ.reserved)) return
+    }
+    turning.set(i, r)
+    stampBox(p.x, p.z, r + 3.6, r + 3.6, 0, Occ.road)
+  })
+  const { walks, zebras } = pavements(roads, edges, joins, turning)
+  // The nearest crossing on the approach can be much farther from the centre than
+  // the edge of the junction, especially on boulevards and at skewed corners.
+  roads.stopLines = roads.links.map((arms) => arms.map(() => 0))
+  edges.forEach(({ a, b }, k) => {
+    if (!zebras[k].length) return
+    const length = Math.hypot(roads.nodes[a].x - roads.nodes[b].x, roads.nodes[a].z - roads.nodes[b].z)
+    const stop = (end: number, other: number, distance: number) => {
+      if (distance < length / 2 && distance < 33)
+        roads.stopLines![end][roads.links[end].indexOf(other)] = distance + ZEBRA / 2
+    }
+    stop(a, b, Math.min(...zebras[k]))
+    stop(b, a, length - Math.max(...zebras[k]))
+  })
   const steps = new Map<number, Point[]>()
   walks.nodes.forEach((a, i) => {
     for (const j of walks.links[i]) {
@@ -1658,7 +2083,7 @@ function build(spec: CitySpec): Layout {
         }
     return false
   }
-  for (const w of wants) {
+  for (const w of sorted) {
     if (lots.length >= def.target * DENSE) break
     if (!free(w, w.w / 2 + 0.3, w.d / 2 + 0.4) || clashes(w) || trodden(w)) continue
     const c = Math.cos(w.heading),
@@ -1818,7 +2243,7 @@ function build(spec: CitySpec): Layout {
 
   // ---- cars at the kerb of the wider avenues
   const parked: City['parked'] = []
-  for (const e of edges) {
+  for (const [k, e] of edges.entries()) {
     if (e.bridge >= 0 || e.half < 8 || rnd() > 0.45) continue
     const a = roads.nodes[e.a],
       b = roads.nodes[e.b],
@@ -1831,6 +2256,8 @@ function build(spec: CitySpec): Layout {
         side = rnd() < 0.5 ? 1 : -1,
         x = a.x + ux * s - uz * off * side,
         z = a.z + uz * s + ux * off * side
+      // Nobody parks on a zebra, or right up to it.
+      if (zebras[k].some((c) => Math.abs(s - c) < ZEBRA / 2 + 4)) continue
       parked.push({ x, z, heading: Math.atan2(ux * side, -uz * side), wide: 0.92, long: 2.2 })
     }
   }
@@ -1843,16 +2270,19 @@ function build(spec: CitySpec): Layout {
       j = cell(z)
     return i >= 0 && j >= 0 && i < m && j < m && bits[j * m + i] & Occ.lane ? g + LIFT : g
   }
+  const surface = (x: number, z: number) => {
+    const b = deck(x, z)
+    return b > -1e8 ? Math.max(b, ground(x, z)) : ground(x, z)
+  }
+  walks.footHeight = (x, z, kind = walks.footing!(x, z)) =>
+    surface(x, z) + (kind === 'pavement' ? PAVING : kind === 'ground' ? 0 : roadLift(3))
   return {
     spec,
     extent: spec.extent,
     palette: def.palette,
     height,
     ground,
-    surface: (x, z) => {
-      const b = deck(x, z)
-      return b > -1e8 ? Math.max(b, ground(x, z)) : ground(x, z)
-    },
+    surface,
     water,
     roads,
     walks,
@@ -1867,5 +2297,7 @@ function build(spec: CitySpec): Layout {
     yards,
     trees: new Float32Array(trees),
     parked,
+    zebras,
+    turning,
   }
 }

@@ -26,7 +26,11 @@ export function makePayload(stage: Stage<MetroCity>, cam: Gimbal, defence: Defen
     velocity = new T.Vector3(),
     last = new T.Vector3(),
     trackVelocity = new T.Vector3()
-  const active = () => free || (!defence.quiet() && defence.active().length > 0)
+  const active = () => (free && !run.state.onCall) || (!defence.quiet() && defence.active().length > 0)
+  const inFlight = () => {
+    const t = cam.current()
+    return t && combat.shots.find((s) => s.alive && s.weapon === 'missile' && s.target === t)
+  }
   function update(dt: number) {
     const cycle = (weapon + 1) % arms.length
     for (let i = 0; i < arms.length; i++) {
@@ -56,14 +60,14 @@ export function makePayload(stage: Stage<MetroCity>, cam: Gimbal, defence: Defen
       last.copy(t.position)
     }
     const hostile = t?.side === 'network' && cam.centred(t, 12)
-    const permitted = free || (active() && hostile)
+    const permitted = active() && (free || hostile)
     const old = lock
     lock = permitted ? (weapon === 0 ? 1 : clamp(lock + dt * (run.state.assist === 'charge' ? 2 : 1.28))) : 0
     if (old < 1 && lock === 1 && weapon !== 0) sound.cue('locked', 0.38)
     const press = input.hit('Space', 'Fire')
     if (!press && !(weapon === 0 && (input.held('Space') || input.state.fire))) return
     if (!permitted) {
-      if (press)
+      if (press && !run.state.winch && !run.state.lifeline)
         hud.toast(
           defence.quiet()
             ? 'Weapons safe  ·  Hold J to jam'
@@ -84,6 +88,8 @@ export function makePayload(stage: Stage<MetroCity>, cam: Gimbal, defence: Defen
     ammo[weapon]--
     muzzle.copy(cam.eye)
     muzzle.y -= 2
+    // A little south of the lens, so the shot does not fly straight down the line of sight and hide the target.
+    muzzle.z += 14
     const goal = t?.position ?? cam.aim
     const range = muzzle.distanceTo(goal)
     velocity.subVectors(goal, muzzle)
@@ -111,13 +117,16 @@ export function makePayload(stage: Stage<MetroCity>, cam: Gimbal, defence: Defen
   const list = arms.map((w) => ({ name: weapons[w].name, ammo: 0, ready: 1 }))
   function display() {
     const w = arms[weapon]
-    const shot = combat.shots.find((s) => s.weapon !== 'cannon' && s.alive)
+    const tracked = inFlight()
+    const shot = tracked ?? combat.shots.find((s) => s.weapon !== 'cannon' && s.alive)
     const here = cam.aim
     const d = shot?.position.distanceTo(shot.target?.position ?? shot.aim ?? here) ?? 0
     const impact = shot ? d / Math.max(1, shot.velocity.length()) : -1
     const risk = weapons[w].danger
     const civilians =
-      active() && here.y - stage.world.height(here.x, here.z) < risk
+      active() &&
+      (free || cam.current()?.side === 'network') &&
+      here.y - stage.world.height(here.x, here.z) < risk
         ? (stage.state.people?.count(here.x, here.z, risk) ?? 0)
         : -1
     list.forEach((v, i) => {
@@ -129,6 +138,7 @@ export function makePayload(stage: Stage<MetroCity>, cam: Gimbal, defence: Defen
       lock,
       weapons: list,
       impact,
+      trackingShot: !!tracked,
       civilians,
       blastRadius: risk,
       risk: civilians > 0 ? ('danger' as const) : ('clear' as const),
@@ -139,6 +149,8 @@ export function makePayload(stage: Stage<MetroCity>, cam: Gimbal, defence: Defen
     update,
     display,
     active,
+    inFlight,
+    ready: () => ready[weapon] >= 1 && ammo[weapon] > 0,
     get lock() {
       return lock
     },

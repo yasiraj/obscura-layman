@@ -1,6 +1,7 @@
 import AppKit
 import UniformTypeIdentifiers
 import WebKit
+import ImageIO
 
 @MainActor
 protocol PanelProvider {
@@ -76,6 +77,15 @@ extension BreakwaterController {
             guard ext == "png", let png = body["png"] as? String,
                   let bytes = Data(base64Encoded: png), bytes.starts(with: [137,80,78,71,13,10,26,10]) else { return nil }
             return (name, .png, .bytes(bytes))
+        case "strikePhoto":
+            guard ext == "jpg", name.range(of: #"^Strike-[a-z]+-[0-9]{4}(-[0-9]{2}){5}\.jpg$"#, options: .regularExpression) != nil,
+                  let jpg = body["jpeg"] as? String, jpg.utf8.count <= 24 * 1024 * 1024,
+                  let bytes = Data(base64Encoded: jpg), bytes.starts(with: [255,216,255]),
+                  let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+                  CGImageSourceGetType(source) as String? == UTType.jpeg.identifier,
+                  CGImageSourceGetCount(source) == 1, CGImageSourceGetStatus(source) == .statusComplete
+            else { return nil }
+            return (name, .jpeg, .bytes(bytes))
         case "movie":
             guard Self.movies.contains(name) else { return nil }
             let url = root.appendingPathComponent("recordings").appendingPathComponent(name)
@@ -88,8 +98,14 @@ extension BreakwaterController {
                                didReceive message: WKScriptMessage,
                                replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
         guard message.name == "breakwater", message.webView === web, message.frameInfo.isMainFrame,
-              workspacePage(message.frameInfo.request.url), let body = message.body as? [String: Any],
-              let action = body["action"] as? String else {
+              let body = message.body as? [String: Any], let action = body["action"] as? String else {
+            replyHandler(false, nil)
+            return
+        }
+        // The game's only export goes through a Save As sheet. Workspace commands stay on the workspace page.
+        let photo = action == "strikePhoto"
+        guard photo ? (gamePage(message.frameInfo.request.url) && gamePage(web.url)) :
+                  workspacePage(message.frameInfo.request.url) else {
             replyHandler(false, nil)
             return
         }

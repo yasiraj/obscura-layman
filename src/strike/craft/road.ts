@@ -1,8 +1,25 @@
 /** Civilian road vehicles. One lofted shell per body style, painted from flat drawings, two draws or fewer. */
 import * as T from 'three'
 import { clamp, lerp, random, smooth } from '../util'
-import { Kit, bare, box, deform, loft, oval, pipe, rod, table, turned, type Look, type Part } from './kit'
+import {
+  Kit,
+  bare,
+  box,
+  deform,
+  facing,
+  flip,
+  loft,
+  oval,
+  pipe,
+  rod,
+  steps,
+  table,
+  turned,
+  type Look,
+  type Part,
+} from './kit'
 import type { Rig, State, Style } from './rig'
+import { endSkin, signals } from './road-detail'
 import { Sheet, type Data, type P2, type P3, type Pen } from './sheet'
 
 const GLASS: Data = [0.42, 0.12, 0]
@@ -38,17 +55,28 @@ interface Spec {
   lampY: [number, number]
   tailY: [number, number]
   rim: number
+  /** inner end of the headlamps, and the tail lamp on the right: x from, x to */
+  head: number
+  lamp: [number, number]
+  /** false where the tail lamps stay on the tail and do not come round onto the side */
+  wrap?: false
+  /** what the roof shows to an aircraft */
+  roof?: 'sunroof' | 'black' | 'glass' | 'ribbed'
 }
 
-/** Side, top, front, rear and wheel pictures packed in one square sheet. */
-export function blueprint(L: number, H: number, W: number, size = 1024) {
-  const s = Math.min((size - 4) / L, (size - 8) / (2 * H + W))
-  const sheet = new Sheet(size, size, 1, 0.5)
-  const [w, h, t] = [Math.floor(L * s), Math.floor(H * s), Math.floor(W * s)]
+/**
+ * Side, top, front, rear and wheel pictures packed in one square sheet. `data` scales the height and roughness
+ * picture. A `gutter` keeps the middle of the top view clear of the side view above it, or that shows through
+ * as a pale seam down roof and bonnet at a distance.
+ */
+export function blueprint(L: number, H: number, W: number, size = 1024, data = 1, gutter = 0) {
+  const s = Math.min((size - 4) / L, (size - 8) / (2 * H + W + gutter))
+  const sheet = new Sheet(size, size, data, 0.5)
+  const [w, h, t] = [Math.floor(L * s), Math.floor(H * s), Math.floor((W + gutter) * s)]
   const fw = Math.floor(W * 2 * s)
   const views = {
     left: { x: 0, y: 0, w, h, u: [2, -L / 2, 1], v: [1, H, -1], s },
-    top: { x: 0, y: h, w, h: t, u: [2, -L / 2, 1], v: [0, 0, 1], s, fold: true },
+    top: { x: 0, y: h, w, h: t, u: [2, -L / 2, 1], v: [0, -gutter, 1], s, fold: true },
     front: { x: 0, y: h + t, w: fw, h, u: [0, W, -1], v: [1, H, -1], s },
     rear: { x: fw, y: h + t, w: fw, h, u: [0, -W, 1], v: [1, H, -1], s },
   } as const
@@ -81,8 +109,17 @@ export function rimArt(kind: number) {
         })
       p.disc(0, 0, 0.09, { c: '#55585a', d: [0.6, 1, 0] })
     } else {
-      p.disc(0, 0, 0.455, { c: '#17191a', d: [0.15, 1, 0] })
-      p.disc(0, 0, 0.3, { c: '#3a3634', d: [0.25, 0.8, 0] }) // brake disc
+      p.disc(0, 0, 0.5, { c: '#e3e6e8', d: [1, 0.55, 0], w: 0.03 })
+      p.disc(0, 0, 0.455, { c: '#08090a', d: [0.1, 1, 0] })
+      p.disc(0, 0, 0.3, { c: '#34302e', d: [0.25, 0.8, 0] }) // brake disc
+      p.path(
+        [
+          [0.2, -0.17],
+          [0.27, 0],
+          [0.2, 0.17],
+        ],
+        { c: kind === 1 ? '#9a1d16' : '#55595c', w: 0.085, open: true, d: [0.45, 0.7, 0] },
+      ) // caliper
       const n = kind === 0 ? 5 : kind === 1 ? 10 : 7
       const w = kind === 0 ? 0.115 : kind === 1 ? 0.045 : 0.075
       for (let i = 0; i < n; i++) {
@@ -167,6 +204,35 @@ export function wheel(
   )
 }
 
+/** Body width by height, from sill (0) to belt (1): a full door and a crisp shoulder. */
+const SIDE: [number, number][] = [
+  [0, 0.962],
+  [0.4, 1],
+  [0.62, 0.996],
+  [0.7, 0.968],
+  [0.9, 0.952],
+  [1, 0.925],
+]
+const sideAt = table(SIDE)
+
+/** A dark lip standing just proud of a wheel arch, so that the wheel sits in a shadowed well. */
+function flare(s: Spec, w: number): T.BufferGeometry {
+  const Ra = s.R + 0.055
+  const rings = steps(0.04, Math.PI - 0.04, 9).map((a) =>
+    [
+      [Ra - 0.012, -0.022],
+      [Ra + 0.008, 0.02],
+      [Ra + 0.058, -0.004],
+    ].map(([r, out]): P3 => {
+      const y = s.R + Math.sin(a) * r,
+        z = w + Math.cos(a) * r
+      const t = clamp((y - s.sill) / (s.belt(z)[0] - s.sill))
+      return [s.half(z)[0] * sideAt(t)[0] + out, y, z]
+    }),
+  )
+  return flip(loft(rings, { open: true, keep: true }))
+}
+
 const arch = (s: Spec, z: number) => {
   const Ra = s.R + 0.055
   for (const w of s.wheels) {
@@ -208,18 +274,14 @@ function shell(s: Spec): T.BufferGeometry {
       top = s.top(z)[0],
       belt = Math.min(s.belt(z)[0], top - 0.03),
       y0 = Math.min(arch(s, z), belt - 0.05)
-    const side: [number, number][] = [
-      [0, 0.96],
-      [0.14, 0.985],
-      [0.4, 1],
-      [0.66, 0.992],
-      [0.72, 0.978],
-      [0.92, 0.955],
-      [1, 0.925],
-    ]
     const pts: P3[] = [[W * 0.86, y0 + 0.012, z]]
     // Heights are measured from the sill, so creases run straight over the arches.
-    for (const [t, f] of side) pts.push([W * f, Math.max(y0 + t * 0.03, lerp(s.sill, belt, t)), z])
+    for (const [t, f] of SIDE) {
+      const plain = lerp(s.sill, belt, t),
+        y = Math.max(y0 + t * 0.03, plain)
+      // A point pushed up by an arch takes the width of its new height, or the arch edge turns into a ragged flange.
+      pts.push([W * (y > plain + 0.001 ? sideAt(clamp((y - s.sill) / (belt - s.sill)))[0] : f), y, z])
+    }
     const xb = W * 0.9
     if (s.bed && z > s.bed[0] && z < s.bed[1]) {
       const fl = s.bed[2]
@@ -275,6 +337,25 @@ function shell(s: Spec): T.BufferGeometry {
   })
 }
 
+/**
+ * Which drawing each triangle of the shell takes. Going by its own slope alone, neighbours at the nose and round
+ * the arches pick different ones, and the paint comes out torn.
+ */
+const views = (s: Spec) => (n: P3, p: P3) => {
+  const [x, y, z] = p,
+    E = s.L / 2
+  const w = s.half(clamp(z, -E, E))[0],
+    belt = s.belt(clamp(z, -E, E))[0]
+  const end = z < 0 ? 'front' : 'rear'
+  const near = z < -E + 0.42 || z > E - 0.36
+  const slope = facing(n)
+  if (near && y < s.top(clamp(z, -E, E))[0] - 0.02 && Math.abs(n[1]) < 0.86) {
+    if (Math.abs(n[2]) > 0.62 || (Math.abs(n[2]) > 0.2 && Math.abs(x) < w * 0.9)) return end
+  }
+  if (Math.abs(x) > w * 0.8 && y < belt - 0.015) return x > 0 ? 'right' : 'left'
+  return slope
+}
+
 function glassSide(s: Spec): P2[] {
   const [a, , , d] = s.cabin
   const low = (z: number) => s.belt(z)[0] + 0.03
@@ -290,11 +371,11 @@ function glassSide(s: Spec): P2[] {
 
 function paintCar(s: Spec) {
   const W = Math.max(...[-1, 0, 1].map((z) => s.half(z)[0])) + 0.03
-  const { sheet, add } = blueprint(s.L + 0.1, s.H + 0.03, W)
+  const { sheet, add } = blueprint(s.L + 0.1, s.H + 0.03, W, 1024, 0.5, 0.04)
   const E = s.L / 2
   const seam = (p: Pen, pts: P2[], w = 0.011) => {
     p.path(pts, { c: '#0b0c0d', w, a: 0.85, open: true })
-    p.path(pts, { d: [0.38, 0.9, 0.6], w: w * 1.3, open: true })
+    p.path(pts, { d: [0.38, 0.9, 1], w: w * 1.3, open: true })
   }
   const windscreen = (p: Pen, uv: (z: number, x: number) => P2, ends: [number, number], back: boolean) => {
     const edge = (z: number, pad: number) => {
@@ -307,8 +388,22 @@ function paintCar(s: Spec) {
         b = lerp(z1, z0, q)
       return [uv(a, -edge(a, pad)), uv(b, -edge(b, pad)), uv(b, edge(b, pad)), uv(a, edge(a, pad))]
     }
-    p.path(outline(0.012, 0), { c: '#0b0c0d', d: [0.45, 0.8, 0] })
-    p.path(outline(0.055, 0.06), { c: back ? '#171d20' : '#1a2226', d: GLASS })
+    p.path(outline(-0.004, 0), { c: '#a9b0b4', d: [0.62, 0.6, 0] })
+    p.path(outline(0.016, 0.012), { c: '#0b0c0d', d: [0.45, 0.8, 0] })
+    p.path(outline(0.055, 0.06), { c: back ? '#10171c' : '#131c23', d: GLASS })
+    // The upper half of a raked pane shows the sky.
+    for (const [from, c] of [
+      [0.46, '#34495a'],
+      [0.68, '#58758a'],
+      [0.84, '#809db0'],
+    ] as const) {
+      const a = lerp(z0, z1, from),
+        b = lerp(z0, z1, 0.94)
+      p.path([uv(a, -edge(a, 0.075)), uv(b, -edge(b, 0.075)), uv(b, edge(b, 0.075)), uv(a, edge(a, 0.075))], {
+        c,
+        d: GLASS,
+      })
+    }
     if (!back) {
       // Dashboard and seat tops as faint shapes behind the glass.
       const a = lerp(z0, z1, 0.09),
@@ -337,12 +432,37 @@ function paintCar(s: Spec) {
     if (s.cladding) {
       p.rect(-9, 0, 9, s.sill + 0.12, { c: '#1f2122', d: TRIM })
       for (const w of s.wheels) p.disc(w, s.R, s.R + 0.13, { c: '#1f2122', d: TRIM })
-    } else p.rect(-9, 0, 9, s.sill + 0.035, { c: '#1c1e1f', d: TRIM })
-    // Dark inner lip of the arches.
-    for (const w of s.wheels) p.disc(w, s.R, s.R + 0.072, { c: '#0a0b0b', d: [0.4, 1, 0] })
+    } else p.rect(-9, 0, 9, s.sill + 0.09, { c: '#181a1b', d: [0.5, 0.75, 0] })
+    // Dark inner lip of the arches, with the panel pressed up around it.
+    for (const w of s.wheels) {
+      p.disc(w, s.R, s.R + 0.125, { c: '#000', a: 0.14, d: [0.66, 0.62, 1] })
+      p.disc(w, s.R, s.R + 0.09, { c: '#08090a', d: [0.4, 1, 0] })
+    }
     const dlo = glassSide(s)
-    p.path(dlo, { c: '#0a0b0c', d: [0.55, 0.7, 0], w: 0.05 })
-    p.path(dlo, { c: '#1a2226', d: GLASS })
+    const up = dlo.slice(0, dlo.length / 2),
+      down = dlo.slice(dlo.length / 2).reverse()
+    /** The glass between two shares of its height. */
+    const band = (q: number): P2[] => [
+      ...up,
+      ...down.map(([z, y], i): P2 => [z, lerp(y, up[i][1], q)]).reverse(),
+    ]
+    p.path(dlo, { c: '#0a0b0c', d: [0.55, 0.7, 0], w: 0.07 })
+    p.path(dlo, { c: '#10171d', d: GLASS })
+    p.path(band(0.5), { c: '#2c4150', d: GLASS })
+    p.path(band(0.76), { c: '#4f6c80', d: GLASS })
+    const [from, to] = [up[0][0], up[up.length - 1][0] - 0.5]
+    for (const q of [0.3, 0.8]) {
+      const z = lerp(from, to, q)
+      const at = (dz: number, share: number): P2 => {
+        const low = s.belt(z + dz)[0] + 0.03,
+          high = s.top(z + dz)[0] - s.crown - 0.045
+        return [z + dz, lerp(low, Math.max(low, high), share)]
+      }
+      p.path([at(0, 0), at(0.13, 0), at(0.47, 1), at(0.34, 1)], { c: '#9db8c9', a: 0.3 })
+    }
+    // Bright mouldings under and over the side glass.
+    p.path(down, { c: '#d5dadd', w: 0.026, open: true, d: [0.75, 0.6, 0] })
+    p.path(up, { c: '#8f979c', w: 0.014, open: true, d: [0.65, 0.6, 0] })
     const clipSeat = (z: number) => {
       const y = s.belt(z)[0]
       p.rect(z - 0.09, y + 0.05, z + 0.11, y + 0.24, { c: '#0c0f10', d: GLASS }, 0.05)
@@ -356,11 +476,9 @@ function paintCar(s: Spec) {
           [z - 0.05, s.belt(z)[0]],
           [z + 0.0, s.top(z)[0] - s.crown - 0.03],
         ],
-        { c: '#0a0b0b', d: [0.55, 0.45, 0], w: 0.085, open: true },
+        { c: '#0a0b0b', d: [0.55, 0.45, 0], w: 0.068, open: true },
       )
     }
-    // Bright sky band low in the glass sells curvature at a distance.
-    p.path(dlo, { c: '#6f7f88', w: 0.012, a: 0.5, d: [0.6, 0.25, 0] })
     const y0 = s.sill + 0.1
     for (let i = 0; i < s.doors.length - 1; i++) {
       const [a, b] = [s.doors[i], s.doors[i + 1]]
@@ -375,13 +493,14 @@ function paintCar(s: Spec) {
       p.rect(b - 0.27, hy - 0.024, b - 0.07, hy + 0.022, { c: '#101112', d: [0.25, 1, 0.3], a: 0.85 }, 0.02)
       p.rect(b - 0.265, hy - 0.005, b - 0.075, hy + 0.024, { c: '#e6e6e6', d: [0.85, 0.7, 1] }, 0.014)
     }
-    p.path(
-      [
-        [-E + 0.55, lerp(s.sill, s.belt(0)[0], 0.69)],
-        [E - 0.5, lerp(s.sill, s.belt(0)[0], 0.71)],
-      ],
-      { c: '#000', w: 0.02, a: 0.18, open: true },
-    )
+    // The shoulder line: a ridge that catches the light, with its own shade below.
+    const shoulder = (drop: number): P2[] =>
+      Array.from({ length: 12 }, (_, i) => {
+        const z = lerp(-E + 0.4, E - 0.3, i / 11)
+        return [z, lerp(s.sill, s.belt(z)[0], 0.71) - drop]
+      })
+    p.path(shoulder(0), { c: '#fff', w: 0.02, a: 0.5, open: true, d: [0.72, 0.62, 1] })
+    p.path(shoulder(0.04), { c: '#000', w: 0.045, a: 0.24, open: true, d: [0.42, 0.62, 1] })
     if (!s.bed)
       seam(
         p,
@@ -424,16 +543,18 @@ function paintCar(s: Spec) {
       }
     }
     // Bumper joints and wrapped lamps.
-    seam(p, [
-      [-E + 0.02, s.lampY[0] - 0.02],
-      [-E + 0.42, s.lampY[0] - 0.03],
-      [s.wheels[0] - s.R - 0.02, s.R + 0.2],
+    for (const [z, y, wheel] of [
+      [-E + 0.34, s.lampY[0] - 0.04, s.wheels[0] - s.R - 0.02],
+      [E - 0.34, s.tailY[0] - 0.05, s.wheels[1] + s.R + 0.02],
     ])
-    seam(p, [
-      [E - 0.02, s.tailY[0] - 0.02],
-      [E - 0.35, s.tailY[0] - 0.04],
-      [s.wheels[1] + s.R + 0.03, s.R + 0.2],
-    ])
+      seam(
+        p,
+        [
+          [z, y],
+          [wheel, s.R + 0.22],
+        ],
+        0.007,
+      )
     p.path(
       [
         [-E - 0.1, s.lampY[0]],
@@ -451,15 +572,16 @@ function paintCar(s: Spec) {
       ],
       { c: '#15181a', w: 0.014, open: true },
     )
-    p.path(
-      [
-        [E + 0.1, s.tailY[0]],
-        [E + 0.1, s.tailY[1]],
-        [E - 0.24, s.tailY[1]],
-        [E - 0.18, s.tailY[0]],
-      ],
-      { c: '#7a0f0d', d: [0.45, 0.3, 0], e: '#7c0b07' },
-    )
+    if (s.wrap !== false)
+      p.path(
+        [
+          [E + 0.1, s.tailY[0]],
+          [E + 0.1, s.tailY[1]],
+          [E - 0.24, s.tailY[1]],
+          [E - 0.18, s.tailY[0]],
+        ],
+        { c: '#7a0f0d', d: [0.45, 0.3, 0], e: '#5a0705' },
+      )
     p.rect(-E - 0.1, s.sill + 0.34, -E + 0.02, s.sill + 0.4, { c: '#d26a1a', d: [0.5, 0.4, 0] })
     // Road film, denser behind the wheels.
     p.shade(
@@ -469,7 +591,7 @@ function paintCar(s: Spec) {
       0,
       [
         [0, 'rgba(74,62,48,0)'],
-        [1, 'rgba(58,48,37,.62)'],
+        [1, 'rgba(58,48,37,.36)'],
       ],
       'v',
     )
@@ -523,8 +645,37 @@ function paintCar(s: Spec) {
       ],
       { c: '#111', w: 0.014, open: true, d: [0.2, 1, 0.3] },
     )
+    // Creases along the bonnet.
+    p.path(
+      [
+        [-E + 0.26, h * 0.56],
+        [a - 0.08, h * 0.68],
+      ],
+      { c: '#fff', w: 0.022, a: 0.45, open: true, d: [0.75, 0.62, 1] },
+    )
+    if (s.roof === 'black') p.rect(b + 0.03, -1, c - 0.03, xr - 0.06, { c: '#0f1113', d: [0.5, 0.6, 0] }, 0.08)
+    if (s.roof === 'sunroof' || s.roof === 'glass') {
+      const [z0, z1] = [b + 0.14, b + (s.roof === 'glass' ? 1.35 : 0.72)]
+      p.rect(z0 - 0.03, -1, z1 + 0.03, xr - 0.14, { c: '#07090a', d: [0.4, 0.8, 0] }, 0.07)
+      p.rect(z0, -1, z1, xr - 0.17, { c: '#132029', d: GLASS }, 0.05)
+      p.rect(z0 + (z1 - z0) * 0.55, -1, z1 - 0.05, xr - 0.21, { c: '#4c6678', d: GLASS }, 0.04)
+    }
+    if (s.roof === 'ribbed') {
+      for (const x of [0.16, 0.42, 0.66])
+        p.path(
+          [
+            [b + 0.12, x],
+            [c - 0.12, x],
+          ],
+          { c: '#000', a: 0.22, w: 0.05, open: true, d: [0.85, 0.62, 1] },
+        )
+      // Extractor fan and a hatch.
+      p.rect(b + 0.45, -1, b + 1.0, 0.27, { c: '#9a9f9f', d: [0.8, 0.8, 0] }, 0.08)
+      p.disc(b + 0.72, 0, 0.17, { c: '#2a2e30', d: [0.3, 0.8, 0] })
+      p.rect(c - 1.05, -1, c - 0.45, 0.3, { c: '#40474b', d: [0.75, 0.7, 0] }, 0.06)
+    }
     if (s.bed) {
-      p.rect(s.bed[0], 0, s.bed[1], 2, { c: '#2a2b2b', d: TRIM })
+      p.rect(s.bed[0], -1, s.bed[1], 2, { c: '#2a2b2b', d: TRIM })
       for (let i = 0; i < 8; i++)
         p.path(
           [
@@ -540,7 +691,7 @@ function paintCar(s: Spec) {
   })
   const ends = (front: boolean) => (p: Pen) => {
     p.rect(-3, -1, 3, 5, { c: '#fff', d: PAINT })
-    p.rect(-3, 0, 3, s.sill + 0.06, { c: '#1b1d1e', d: TRIM })
+    p.rect(-3, 0, 3, s.sill + 0.13, { c: '#17191a', d: TRIM })
     const [a, b, c, d] = s.cabin
     windscreen(p, (z, x) => [x, s.top(z)[0]], front ? [a, b] : [d, c], !front)
     ;(front ? s.face : s.tail)(p, s)
@@ -551,7 +702,7 @@ function paintCar(s: Spec) {
       0.05,
       [
         [0, 'rgba(70,58,44,0)'],
-        [1, 'rgba(58,48,37,.6)'],
+        [1, 'rgba(58,48,37,.36)'],
       ],
       'v',
     )
@@ -601,7 +752,7 @@ const face = (f: FaceStyle) => (p: Pen, s: Spec) => {
       [gx * 0.86, g0],
       [-gx * 0.86, g0],
     ],
-    { c: '#9b9fa1', d: [0.8, 0.5, 0], w: 0.018 },
+    { c: '#cdd2d4', d: [0.85, 0.6, 0], w: 0.034 },
   )
   if (f.mesh === 'comb')
     for (let i = -14; i <= 14; i++)
@@ -640,7 +791,8 @@ const face = (f: FaceStyle) => (p: Pen, s: Spec) => {
       [q * W * 1.05, y1 + 0.03],
       [q * W * 1.05, y0],
     ]
-    p.path(shape, { c: '#5a6064', d: [0.4, 0.14, 0], e: '#1a1c1c' })
+    p.path(shape, { c: '#c2cbd0', d: [0.7, 0.6, 0], w: 0.042 })
+    p.path(shape, { c: '#3b444a', d: [0.4, 0.14, 0], e: '#1a1c1c' })
     p.path(shape, { c: '#0c0d0e', w: 0.016 })
     for (const [m, r] of [
       [0.3, 0.045],
@@ -700,14 +852,15 @@ const rearEnd = (f: TailStyle) => (p: Pen, s: Spec) => {
     { c: '#0b0c0d', w: 0.013, a: 0.85, open: true, d: [0.15, 1, 0.5] },
   )
   for (const q of [-1, 1]) {
-    p.rect(q * f.in, y0, q * W * 1.05, y1, { c: '#6d0d0b', d: [0.45, 0.28, 0], e: '#6a0a06' }, 0.02)
+    p.rect(q * f.in, y0, q * W * 1.05, y1, { c: '#111314', d: [0.4, 0.4, 0], w: 0.035 }, 0.02)
+    p.rect(q * f.in, y0, q * W * 1.05, y1, { c: '#86100d', d: [0.45, 0.28, 0], e: '#6a0a06' }, 0.02)
     p.rect(q * (f.in + 0.03), lerp(y0, y1, 0.3), q * W, lerp(y0, y1, 0.48), { c: '#d9dcdc', d: [0.5, 0.2, 0] })
     p.rect(
       q * (f.in + 0.03),
       lerp(y0, y1, 0.62),
       q * W,
       lerp(y0, y1, 0.86),
-      { c: '#a4120e', d: [0.6, 0.2, 0], e: '#ff1a0c' },
+      { c: '#a4120e', d: [0.6, 0.2, 0], e: '#5a0705' },
       0.01,
     )
     p.path(
@@ -723,7 +876,7 @@ const rearEnd = (f: TailStyle) => (p: Pen, s: Spec) => {
     p.rect(-f.in, lerp(y0, y1, 0.66), f.in, lerp(y0, y1, 0.8), {
       c: '#8b100c',
       d: [0.6, 0.25, 0],
-      e: '#c81208',
+      e: '#7a0a06',
     })
   p.path(
     [
@@ -732,8 +885,20 @@ const rearEnd = (f: TailStyle) => (p: Pen, s: Spec) => {
     ],
     { c: '#0b0c0d', w: 0.012, a: 0.8, open: true, d: [0.15, 1, 0.5] },
   )
+  // Plate in a dark recess under a bright strip, black valance below.
+  p.rect(-0.36, f.low - 0.1, 0.36, f.low + 0.1, { c: '#000', a: 0.28, d: [0.3, 0.8, 1] }, 0.03)
+  p.rect(-0.32, f.low + 0.105, 0.32, f.low + 0.135, { c: '#d2d7da', d: [0.85, 0.6, 0] }, 0.012)
   plateArt(p, 0, f.low, f.seed)
-  p.rect(-W * 0.72, s.sill, W * 0.72, s.sill + 0.12, { c: '#141516', d: TRIM }, 0.02)
+  p.rect(-W * 0.8, s.sill, W * 0.8, s.sill + 0.19, { c: '#121314', d: TRIM }, 0.04)
+  // A wiper parked on the rear window of the tall backs.
+  if (s.tailY[0] > 0.73)
+    p.path(
+      [
+        [-0.04, s.top(s.cabin[3])[0] + 0.07],
+        [0.3, s.top(s.cabin[3])[0] + 0.12],
+      ],
+      { c: '#050606', w: 0.028, open: true, d: [0.8, 1, 0] },
+    )
 }
 
 const curve = (rows: number[][]) => table(rows)
@@ -790,6 +955,9 @@ const cars: Record<string, () => Spec> = {
     glassEnd: 1.48,
     lampY: [0.6, 0.72],
     tailY: [0.72, 0.89],
+    head: 0.46,
+    lamp: [0.39, 0.72],
+    roof: 'sunroof',
     face: face({
       grille: [0.42, 0.5, 0.7],
       mesh: 'slats',
@@ -852,6 +1020,9 @@ const cars: Record<string, () => Spec> = {
     glassEnd: 1.55,
     lampY: [0.62, 0.78],
     tailY: [0.74, 0.96],
+    head: 0.42,
+    lamp: [0.55, 0.74],
+    roof: 'black',
     face: face({
       grille: [0.36, 0.56, 0.66],
       mesh: 'bars',
@@ -915,6 +1086,9 @@ const cars: Record<string, () => Spec> = {
     glassEnd: 1.78,
     lampY: [0.76, 0.88],
     tailY: [0.82, 1.04],
+    head: 0.5,
+    lamp: [0.53, 0.77],
+    roof: 'glass',
     face: face({
       grille: [0.44, 0.6, 0.86],
       mesh: 'comb',
@@ -972,6 +1146,10 @@ const cars: Record<string, () => Spec> = {
     glassEnd: -0.72,
     lampY: [0.76, 0.96],
     tailY: [0.95, 1.45],
+    head: 0.56,
+    lamp: [0.755, 0.845],
+    wrap: false,
+    roof: 'ribbed',
     face: face({
       grille: [0.5, 0.72, 0.9],
       mesh: 'slats',
@@ -988,20 +1166,21 @@ const cars: Record<string, () => Spec> = {
         ],
         { c: '#0b0c0d', w: 0.018, open: true, d: [0.1, 1, 0.4] },
       )
-      p.rect(-0.86, 0.45, 0.86, 2.14, { c: '#0b0c0d', w: 0.014, d: [0.15, 1, 0.4] }, 0.05)
+      p.rect(-0.735, 0.45, 0.735, 2.14, { c: '#0b0c0d', w: 0.014, d: [0.15, 1, 0.4] }, 0.05)
       for (const q of [-1, 1]) {
-        p.rect(q * 0.1, 1.4, q * 0.74, 1.95, { c: '#0a0d0f', d: GLASS }, 0.05)
-        p.rect(q * 0.1, 1.4, q * 0.74, 1.95, { c: '#0b0b0b', d: [0.6, 1, 0], w: 0.03 }, 0.05)
+        p.rect(q * 0.1, 1.4, q * 0.68, 1.95, { c: '#0a0d0f', d: GLASS }, 0.05)
+        p.rect(q * 0.1, 1.4, q * 0.68, 1.95, { c: '#0b0b0b', d: [0.6, 1, 0], w: 0.03 }, 0.05)
+        // Tall lamps on the corner posts, outside the doors.
         p.rect(
-          q * 0.83,
+          q * 0.748,
           s.tailY[0],
-          q * 0.99,
+          q * 0.852,
           s.tailY[1],
-          { c: '#8b0f0c', d: [0.55, 0.25, 0], e: '#c01208' },
+          { c: '#8b0f0c', d: [0.55, 0.25, 0], e: '#5a0705' },
           0.02,
         )
-        p.rect(q * 0.84, 1.12, q * 0.98, 1.2, { c: '#d8882a', d: [0.55, 0.25, 0] })
-        for (const y of [0.7, 1.9]) p.rect(q * 0.84, y, q * 0.95, y + 0.05, { c: '#222', d: [0.9, 1, 0] })
+        p.rect(q * 0.755, 1.165, q * 0.845, 1.205, { c: '#d8882a', d: [0.55, 0.25, 0] })
+        for (const y of [0.7, 1.9]) p.rect(q * 0.66, y, q * 0.735, y + 0.05, { c: '#222', d: [0.9, 1, 0] })
         p.rect(q * 0.04, 1.12, q * 0.2, 1.17, { c: '#141516', d: [0.8, 1, 0] })
       }
       plateArt(p, 0.42, 0.78, 44)
@@ -1058,6 +1237,9 @@ const cars: Record<string, () => Spec> = {
     bed: [0.9, 2.58, 0.74],
     lampY: [0.84, 0.99],
     tailY: [0.72, 1.04],
+    head: 0.55,
+    lamp: [0.795, 0.87],
+    wrap: false,
     face: face({
       grille: [0.5, 0.7, 0.98],
       mesh: 'bars',
@@ -1072,11 +1254,11 @@ const cars: Record<string, () => Spec> = {
       p.rect(-0.12, 0.98, 0.12, 1.05, { c: '#111', d: [0.8, 1, 0] }, 0.02)
       for (const q of [-1, 1])
         p.rect(
-          q * 0.8,
+          q * 0.788,
           s.tailY[0],
-          q * 0.96,
+          q * 0.878,
           s.tailY[1],
-          { c: '#8b0f0c', d: [0.55, 0.25, 0], e: '#c01208' },
+          { c: '#8b0f0c', d: [0.55, 0.25, 0], e: '#5a0705' },
           0.02,
         )
       p.rect(-0.9, 0.44, 0.9, 0.62, { c: '#8f9395', d: [0.9, 0.45, 0] }, 0.03)
@@ -1107,15 +1289,52 @@ export const roll =
     })
   }
 
+const AMBER = '#d99a45',
+  RED = '#96100c'
+
+/** Lamp lenses laid on the nose and tail: these light up, brake and signal. */
+function lamps(k: Kit, s: Spec, nose: ReturnType<typeof endSkin>, rear: ReturnType<typeof endSkin>) {
+  const W = s.half(-s.L / 2 + 0.2)[0],
+    mid = (s.lampY[0] + s.lampY[1]) / 2
+  const [x0, x1] = s.lamp,
+    [y0, y1] = s.tailY,
+    split = lerp(x0, x1, 0.55)
+  for (const q of [-1, 1]) {
+    const lay = (g: T.BufferGeometry, look: Look) => k.add(g, look, [0, 0, 0], [0, 0, 0], [q, 1, 1])
+    const signal = q > 0 ? 5 : 3
+    for (const m of [0.3, 0.62]) {
+      const x = lerp(s.head, W, m)
+      lay(nose(x - 0.045, x + 0.045, mid - 0.028, mid + 0.028, 1, 1), { c: '#e4ecef', rough: 0.12, lamp: 1 })
+    }
+    lay(nose(s.head + 0.02, W - 0.1, s.lampY[0] + 0.004, s.lampY[0] + 0.03, 3, 1), {
+      c: '#eef2f4',
+      rough: 0.2,
+      lamp: 1,
+    })
+    lay(nose(W - 0.075, W - 0.02, s.lampY[0] + 0.045, s.lampY[0] + 0.085, 1, 1), {
+      c: AMBER,
+      rough: 0.12,
+      lamp: signal,
+    })
+    lay(rear(x0, x1, lerp(y0, y1, 0.52), lerp(y0, y1, 0.9), 3, 2), { c: RED, rough: 0.16, lamp: 2 })
+    lay(rear(x0, split, lerp(y0, y1, 0.14), lerp(y0, y1, 0.42), 2, 1), { c: '#8a0e0a', rough: 0.2, lamp: 2 })
+    lay(rear(split, x1, lerp(y0, y1, 0.14), lerp(y0, y1, 0.42), 2, 1), { c: AMBER, rough: 0.2, lamp: signal })
+  }
+}
+
 export function car(kind: string): Style {
   const s = cars[kind]()
   const { sheet, add } = paintCar(s)
   add('wheel', rimArt(kind === 'van' ? 3 : kind === 'sedan' ? 1 : kind === 'hatch' ? 0 : 2))
   const k = new Kit(sheet)
-  const paint: Look = { rough: 0.36, metal: 0.18, tint: true, view: 'auto', crease: 34 }
-  k.add(shell(s), paint)
-  // Dark core seen through the arches and beneath.
+  const paint: Look = { rough: 0.33, metal: 0.26, tint: true, view: views(s), crease: 34 }
   const E = s.L / 2
+  const body = shell(s)
+  const nose = endSkin(body, -1, E - 0.55),
+    rear = endSkin(body, 1, E - 0.55)
+  k.add(body, paint)
+  lamps(k, s, nose, rear)
+  // Dark core seen through the arches and beneath.
   const roof = s.bed ? s.bed[2] - 0.02 : s.belt(0)[0] - 0.14
   const [c0, c1] = [s.wheels[0] - s.R - 0.05, s.wheels[1] + s.R + 0.05]
   k.add(bare(s.track * 2 - s.tyre - 0.06, roof - s.sill + 0.03, c1 - c0), { c: '#0b0b0c', rough: 0.95 }, [
@@ -1136,9 +1355,11 @@ export function car(kind: string): Style {
             ? { lose: 0.9 }
             : {}),
       })
-      wheel(k, at, s.R, s.tyre, s.rim, n, false, 14)
+      wheel(k, at, s.R, s.tyre, s.rim, n, false, 18)
     }),
   )
+  if (s.cladding || kind === 'van')
+    for (const w of s.wheels) k.add(flare(s, w), { c: '#141617', rough: 0.72, mirror: true, crease: 50 })
   // Door mirrors.
   const mz = s.cabin[0] + (kind === 'van' ? 0.3 : 0.24),
     my = s.belt(mz)[0]
@@ -1166,6 +1387,27 @@ export function car(kind: string): Style {
     mirror: true,
     ...mirrors,
   })
+  // A turn signal on the outer face of each mirror.
+  for (const q of [-1, 1])
+    k.add(
+      bare(0.014, 0.034, 0.1),
+      { c: AMBER, rough: 0.2, lamp: q > 0 ? 5 : 3, part: q > 0 ? mirrors.part : mirrors.partR },
+      [q * (mx + 0.162), my + tall / 2 + 0.045, mz - 0.012],
+      [0, q * 0.15, 0],
+    )
+  // The brake lamp up by the roof or on the boot lid, dark until the foot goes down.
+  if (kind === 'van') k.add(rear(-0.13, 0.13, 2.13, 2.17), { c: '#8a0e0a', rough: 0.2, lamp: 2 })
+  else {
+    const z = kind === 'sedan' ? E - 0.13 : kind === 'pickup' ? s.cabin[2] + 0.02 : s.cabin[2] + 0.06
+    k.add(box(0.24, 0.024, 0.03, 0.006), { c: '#8a0e0a', rough: 0.2, lamp: 2 }, [0, s.top(z)[0] + 0.01, z])
+  }
+  if (kind === 'pickup')
+    // Side steps.
+    k.add(box(0.17, 0.045, 1.9, 0.015), { c: '#26292b', rough: 0.55, metal: 0.4, mirror: true }, [
+      s.half(0)[0] - 0.04,
+      s.sill - 0.035,
+      (s.wheels[0] + s.wheels[1]) / 2,
+    ])
   // Exhaust, tow points, aerial, roof furniture.
   if (kind !== 'van')
     k.add(
@@ -1244,9 +1486,11 @@ export function car(kind: string): Style {
     half: [s.half(0)[0] + 0.05, s.H / 2, E],
     parts,
     ground: true,
-    dirt: [0.1, 0.55, 1.7, 0.95],
+    road: true,
+    // Road film is painted on. The shader's own dust would also turn the tyres tan.
+    dirt: [0.09, 0, 1.7, 0.95],
     bump: 0.8,
-    animate: roll(s.R, [1, 2, 3, 4], parts),
+    animate: signals(roll(s.R, [1, 2, 3, 4], parts)),
   }
 }
 export const paints: Record<string, string[]> = {

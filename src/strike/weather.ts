@@ -188,10 +188,41 @@ gl_FragColor=vec4(c,1.);
   dome.renderOrder = 1000
   scene.add(dome)
   let env: T.WebGLRenderTarget | null = null
-  const state = { name: 'day' as Weather, preset: presets.day, sun, direction, flash: 0, lamps: { value: 0 } }
+  let disposed = false,
+    request = 0
+  const state = {
+    name: 'day' as Weather,
+    preset: presets.day,
+    sun,
+    direction,
+    flash: 0,
+    lamps: { value: 0 },
+    rain: { value: 0 },
+  }
   async function set(name: Weather) {
+    if (disposed) return false
+    const version = ++request
+    if (env && state.name === name) return false
     const p = presets[name]
     const { view, light } = await assets.sky(p.sky)
+    if (disposed || request !== version) {
+      view.dispose()
+      light.dispose()
+      return false
+    }
+    // Build the replacement before releasing the current sky. Fast key presses and a flight
+    // ending during a load must never replace the next city's environment.
+    const pmrem = new T.PMREMGenerator(renderer)
+    let replacement: T.WebGLRenderTarget
+    try {
+      replacement = pmrem.fromEquirectangular(light)
+    } catch (error) {
+      view.dispose()
+      light.dispose()
+      throw error
+    } finally {
+      pmrem.dispose()
+    }
     // Find the brightest texel, so the painted sun and the real light agree.
     const { data, width, height } = light.image as { data: Uint16Array; width: number; height: number }
     let best = -1,
@@ -213,9 +244,7 @@ gl_FragColor=vec4(c,1.);
     ;(u.fog.value as T.Color).set(p.fog)
     u.storm.value = p.rain
     env?.dispose()
-    const pmrem = new T.PMREMGenerator(renderer)
-    env = pmrem.fromEquirectangular(light)
-    pmrem.dispose()
+    env = replacement
     light.dispose()
     scene.environment = env.texture
     scene.environmentIntensity = p.env
@@ -228,6 +257,9 @@ gl_FragColor=vec4(c,1.);
     state.name = name
     state.preset = p
     state.lamps.value = p.lamps
+    state.rain.value = p.rain
+    state.flash = 0
+    return true
   }
   /** The cities need ground haze over several kilometres while keeping the downward sensor clear.
    * Sky light fills the shadow side; the soft shade of the final picture gives it depth. */
@@ -298,6 +330,8 @@ gl_FragColor=vec4(c,1.);
     dome.material.uniforms.seconds.value += dt
   }
   function dispose() {
+    disposed = true
+    ++request
     dome.material.uniforms.map.value?.dispose()
     dome.geometry.dispose()
     noise.dispose()

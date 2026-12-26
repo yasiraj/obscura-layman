@@ -1,281 +1,12 @@
-/** Carriageways with their paint, pavements, lamps and their glow, parked cars, boats and yard gear. */
+/** The street surfaces (see street-surface.ts), lamps with their glow and shine, parked cars, boats and yard gear. */
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { Context } from '../contract'
 import { random } from '../util'
 import { makeNearCars } from './parked'
-import { LIFT, Occ, FINE, type Layout } from './plan'
-import { blocks, GROUND_GLSL, lamplight, LAMPS, layers, lean, tones } from './ground'
-
-/** Asphalt, paint and pavement in one shader. `kind` 0 carriageway, 1 junction, 2 pavement, 3 kerb corner. */
-function roadMaterial(ctx: Context, plan: Layout, wet: { value: number }) {
-  const pictures = layers(ctx.assets.material)
-  const material = new T.MeshStandardMaterial({
-    roughness: 0.9,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
-  })
-  material.customProgramCacheKey = () => 'strike-road'
-  material.onBeforeCompile = (s) => {
-    s.uniforms.layers = { value: pictures.texture }
-    s.uniforms.grain = { value: pictures.noise }
-    s.uniforms.mean = { value: pictures.mean }
-    s.uniforms.tone = { value: tones(plan) }
-    s.uniforms.wet = wet
-    s.uniforms.lean = lean
-    Object.assign(s.uniforms, lamplight)
-    s.vertexShader = s.vertexShader
-      .replace(
-        '#include <common>',
-        '#include <common>\nattribute vec4 road;attribute vec4 ends;varying vec4 vRoad;varying vec4 vEnds;varying vec3 vW;',
-      )
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRoad=road;vEnds=ends;vW=position;')
-    s.fragmentShader = s.fragmentShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-${GROUND_GLSL}
-uniform vec3 tone[12];varying vec4 vRoad;varying vec4 vEnds;varying vec3 vW;
-float line(float d,float h,float w){return clamp((h-abs(d))/w+.5,0.,1.)*min(1.,2.*h/w);}`,
-      )
-      .replace('#include <map_fragment>', `float roadRough=.9;{${ROAD}roadRough=rough;}`)
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=roadRough;')
-      .replace('#include <emissivemap_fragment>', LAMPS)
-  }
-  return material
-}
-
-const ROAD = `
-// road: offset across, metres along, edge length, half width. ends: trim at each end, kind, seed
-float across=vRoad.x,along=vRoad.y,len=vRoad.z,half_=vRoad.w,side=abs(across),kind=vEnds.z,seed=vEnds.w;
-float wa=max(fwidth(across),.002)*.8,wl=max(fwidth(along),.002)*.8;
-vec2 p=vW.xz;float pw=max(length(fwidth(p))*.7,.003),close=1.-smoothstep(.12,.7,pw);
-float big=gn(p/17.),blot=gn(p/3.1),fine=gn(p*1.9);
-vec3 c;float rough=.88;
-if(kind<1.5){
- float age=clamp(fract(seed*7.31)*.8+(gn(p/90.)-.5)*.7+.1,0.,1.);
- vec2 q=kind<.5?vec2(across,along):p;
- vec3 base=mix(vec3(.058,.059,.063),vec3(.125,.118,.106),age);
- c=surf(base,one(4,p,6.),.15);
- vec3 old=one(5,q,13.);c*=mix(1.,clamp(dot(old,vec3(.3,.6,.1)),.55,1.5),.25+.5*age);
- c*=.86+.28*big;
- // tar seams along old cracks
- float n=gn(vec2(q.x*1.5,q.y*.075)+seed*53.);
- float seam=(1.-smoothstep(0.,.014+pw*.05,abs(n-.5)))*smoothstep(.56,.72,gn(p/21.+3.))*close*(kind<.5?1.:.4);
- c=mix(c,vec3(.025),seam*.65);
- if(kind<.5){
-  float wide=step(8.,half_);
-  float lane=wide>.5?(side<4.53?2.3:6.6):half_*.5;
-  float off=side-lane;
-  c*=1.-.17*smoothstep(.55,0.,abs(abs(off)-.82))-.1*smoothstep(.5,0.,abs(off))*smoothstep(.3,.8,gn(vec2(along/5.,across)));
-  // cut-and-fill patches
-  float cell=floor(along/9.+seed*5.),h=gh(vec2(cell,floor(across/3.3)+seed*91.));
-  if(h>.86){
-   vec2 l=vec2(mod(across,3.3)-1.65,mod(along+seed*45.,9.)-4.5);vec2 r=vec2(.6+1.*fract(h*37.),.9+3.*fract(h*71.));
-   float d=max(abs(l.x)-r.x,abs(l.y)-r.y);
-   c=mix(c,c*(fract(h*13.)<.6?.66:1.3),clamp(.5-d/pw,0.,1.));
-   c*=1.-.35*line(d,.05,pw)*close;
-  }
-  // a crack straight across now and then
-  float cy=mod(along+gn(vec2(across*.9,seed*9.))*1.3+seed*71.,23.)-11.;
-  c*=1.-.4*line(cy,.03,wl)*step(.4,gh(vec2(floor(along/23.),seed)))*close;
-  // covers and gullies
-  float mc=floor(along/31.),mh=gh(vec2(mc,seed*17.));
-  vec2 md=vec2(across-(mh-.5)*half_*1.2,along-(mc*31.+8.+mh*15.));float mr=length(md);
-  float cover=clamp((.42-mr)/pw+.5,0.,1.)*min(1.,.8/pw);
-  c=mix(c,vec3(.05,.042,.036)*(.8+.6*step(.5,fract(md.x*7.))*close),cover);c=mix(c,c*1.9,line(mr-.45,.035,pw)*.6);
-  float gully=band(side,half_-.48,half_-.14,wa)*band(mod(along+seed*30.,24.),0.,.75,wl);
-  c=mix(c,vec3(.012),gully);
-  float start=along-vEnds.x,stop=len-along-vEnds.y;
-  bool ja=vEnds.x>.5,jb=vEnds.y>.5;
-  float inner=step(6.2,ja?start:99.)*step(6.2,jb?stop:99.);
-  // oil where engines idle before the lights
-  float idle=max(ja?1.-smoothstep(5.,18.,start):0.,jb?1.-smoothstep(5.,18.,stop):0.);
-  c*=1.-.3*idle*smoothstep(.45,.8,gn(vec2(across*1.4,along*.35)))*smoothstep(1.,0.,abs(off));
-  float wear=smoothstep(.22,.72,gn(p*1.3)*.45+gn(p/4.3)*.55);
-  float kept=.25+.75*smoothstep(.2,.45,gn(p/37.+seed*7.));
-  float alpha=(.3+.62*wear)*kept;
-  vec3 white=vec3(.46,.45,.41),yellow=vec3(.5,.3,.035);
-  float dash=band(mod(along,8.),0.,3.,wl);
-  float centre=wide>.5?line(side-.18,.06,wa):line(across,.065,wa)*dash;
-  c=mix(c,wide>.5&&seed>.35?yellow:white,centre*inner*alpha);
-  float lanes=wide>.5?line(side-4.53,.065,wa)*dash:0.;
-  float edge=line(side-(half_-.55),.06,wa)*step(.55,fract(seed*3.7));
-  c=mix(c,white,max(lanes,edge)*inner*alpha);
-  float za=ja&&fract(seed*11.3)<.8?band(start,1.,4.,wl):0.,zb=jb&&fract(seed*23.9)<.8?band(stop,1.,4.,wl):0.;
-  float bars=band(mod(across+40.,1.1),0.,.52,wa);bars=mix(bars,.47,smoothstep(.35,.8,wa));
-  float zebra=max(za,zb)*bars*step(side,half_-.5)*step(11.,len-vEnds.x-vEnds.y);
-  float stopline=max(ja?line(start-5.1,.18,wl)*step(across,-.1):0.,jb?line(stop-5.1,.18,wl)*step(.1,across):0.)*step(side,half_-.4);
-  c=mix(c,white,max(zebra,stopline)*alpha);
-  // grit washed to the gutter, then the kerb's shadow line
-  c=mix(c,tone[3]*(.4+.4*fine),smoothstep(half_-1.3,half_-.25,side)*smoothstep(.4,.75,gn(p/5.+seed))*.55);
-  c*=1.-.5*band(side,half_-.16,half_+.1,wa);
- }else{
-  // turning tyres and drips in the middle of junctions
-  c*=1.-.2*smoothstep(.5,.85,gn(p/2.6))*smoothstep(.3,.7,gn(p/9.));
-  float arc=abs(length(mod(p,17.)-8.5)-5.5-gn(p/6.)*2.);c*=1.-.14*smoothstep(1.,0.,arc)*smoothstep(.45,.7,gn(p/13.));
-  float mr=length(mod(p+vec2(5.,11.),19.)-9.5);
-  c=mix(c,vec3(.05,.042,.036),clamp((.42-mr)/pw+.5,0.,1.)*min(1.,.8/pw));
- }
- float puddle=0.;if(wet>0.)puddle=wet*.8*smoothstep(.54,.68,gn(p/5.)*.7+gn(p/1.3)*.3+.12*smoothstep(half_-2.,half_,side));
- c*=1.-wet*.35-puddle*.3;rough=mix(mix(rough,.32,wet),.04,puddle);
-}else{
- float out_=side-half_;
- vec2 q=vec2(along,out_);
- int l=fract(seed*5.7)<.45?6:fract(seed*5.7)<.75?7:11;
- float size=l==11?3.:l==6?1.2:.9;
- vec2 id=floor(q/size);float t=gh(id+seed*31.);
- c=surf(tone[6]*(1.15+.3*fract(seed*3.1)),ratio(l,q,l==11?5.:2.9).rgb,.35)*(.9+.2*t*close);
- vec2 j=abs(fract(q/size)-.5);c*=1.-.3*line((.5-max(j.x,j.y))*size,.02,pw)*close;
- // cracked, sunk and replaced slabs
- vec2 f=fract(q/size)-.5;
- c*=1.-.35*step(.91,t)*line(f.x*(t-.955)*22.+f.y+(gn(q*3.)-.5)*.2,.02/size,pw/size)*close;
- c*=1.-.14*step(.82,fract(t*17.));
- c*=1.-.22*smoothstep(.55,.85,blot)*smoothstep(.4,.7,gn(p/11.))-.08*fine*close;
- if(kind<2.5&&half_<8.5&&fract(seed*3.3)<.34){
-  float verge=band(out_,.45,1.75,wa);
-  c=mix(c,surf(mix(tone[0],tone[1],smoothstep(.35,.75,gn(p/6.))),ratio(0,p,4.).rgb,.8),verge);
- }
- // the kerb stones and the dirt behind them
- float kerb=band(out_,-.02,.26,wa);
- c=mix(c,surf(tone[11]*1.25,ratio(11,p,2.).rgb,.2)*(1.-.25*line(mod(along,1.)-.5,.015,wl)*close),kerb);
- c*=1.-.22*band(out_,.26,.4,wa);
- c*=1.-wet*.3;rough=mix(rough,.35,wet);
-}
-diffuseColor.rgb=c;
-`
-
-/** Accumulates road triangles. */
-function paver(plan: Layout) {
-  const pos: number[] = [],
-    road: number[] = [],
-    ends: number[] = [],
-    index: number[] = []
-  const vertex = (x: number, z: number, lift: number, r: number[], e: number[]) => {
-    pos.push(x, plan.surface(x, z) + lift, z)
-    road.push(...r)
-    ends.push(...e)
-    return pos.length / 3 - 1
-  }
-  /** A triangle facing up whatever order it is given in. */
-  const tri = (a: number, b: number, c: number) => {
-    const up =
-      (pos[b * 3 + 2] - pos[a * 3 + 2]) * (pos[c * 3] - pos[a * 3]) -
-      (pos[b * 3] - pos[a * 3]) * (pos[c * 3 + 2] - pos[a * 3 + 2])
-    if (up >= 0) index.push(a, b, c)
-    else index.push(a, c, b)
-  }
-  return {
-    /** A strip along a street from `from` to `to` metres; `offs` are positions across, ascending. */
-    strip(
-      ax: number,
-      az: number,
-      bx: number,
-      bz: number,
-      from: number,
-      to: number,
-      offs: number[],
-      lift: number,
-      half: number,
-      e: number[],
-    ) {
-      const len = Math.hypot(bx - ax, bz - az),
-        ux = (bx - ax) / len,
-        uz = (bz - az) / len,
-        n = Math.max(1, Math.ceil((to - from) / 7)),
-        first = pos.length / 3
-      for (let i = 0; i <= n; i++) {
-        const s = from + ((to - from) * i) / n
-        for (const o of offs) vertex(ax + ux * s - uz * o, az + uz * s + ux * o, lift, [o, s, len, half], e)
-      }
-      const w = offs.length
-      for (let i = 0; i < n; i++)
-        for (let j = 0; j < w - 1; j++) {
-          const a = first + i * w + j
-          tri(a, a + 1, a + w)
-          tri(a + 1, a + w + 1, a + w)
-        }
-    },
-    /** A filled outline round (x, z); a big one gets a ring half way out so it follows the ground. */
-    fan(x: number, z: number, rim: number[][], lift: number, half: number, e: number[]) {
-      const at = ([px, pz]: number[]) => vertex(px, pz, lift, [0, 0, 0, half], e)
-      const o = at([x, z]),
-        out = rim.map(at),
-        wide = rim.some(([px, pz]) => Math.hypot(px - x, pz - z) > 15),
-        mid = wide ? rim.map(([px, pz]) => at([(px + x) / 2, (pz + z) / 2])) : null
-      for (let i = 0; i < rim.length; i++) {
-        const j = (i + 1) % rim.length
-        if (!mid) {
-          tri(o, out[i], out[j])
-          continue
-        }
-        tri(o, mid[i], mid[j])
-        tri(mid[i], out[i], out[j])
-        tri(mid[i], out[j], mid[j])
-      }
-    },
-    /** Pavement between two matching lines, the kerb first. */
-    ribbon(inner: number[][], outer: number[][], lift: number, half: number, e: number[]) {
-      let along = 0
-      const first = pos.length / 3
-      inner.forEach((a, i) => {
-        if (i) along += Math.hypot(a[0] - inner[i - 1][0], a[1] - inner[i - 1][1])
-        const b = outer[i]
-        vertex(a[0], a[1], lift, [half, along, 0, half], e)
-        vertex(b[0], b[1], lift, [half + Math.hypot(b[0] - a[0], b[1] - a[1]), along, 0, half], e)
-      })
-      for (let i = 0; i < inner.length - 1; i++) {
-        const a = first + i * 2
-        tri(a, a + 1, a + 2)
-        tri(a + 1, a + 3, a + 2)
-      }
-    },
-    geometry() {
-      const g = new T.BufferGeometry()
-      g.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
-      const normal = new Float32Array(pos.length)
-      for (let i = 1; i < normal.length; i += 3) normal[i] = 1
-      g.setAttribute('normal', new T.BufferAttribute(normal, 3))
-      g.setAttribute('road', new T.Float32BufferAttribute(road, 4))
-      g.setAttribute('ends', new T.Float32BufferAttribute(ends, 4))
-      g.setIndex(index)
-      g.computeBoundingSphere()
-      return g
-    },
-  }
-}
-
-type Arm = { edge: number; dx: number; dz: number; half: number; walk: number; len: number; trim: number }
-const curve = (a: number[], c: number[], b: number[], steps: number) =>
-  Array.from({ length: steps + 1 }, (_, i) => {
-    const t = i / steps,
-      u = 1 - t
-    return [u * u * a[0] + 2 * u * t * c[0] + t * t * b[0], u * u * a[1] + 2 * u * t * c[1] + t * t * b[1]]
-  })
-/** Where the edge of arm `i` (its right-hand side as angles grow) meets that of the next arm `j`. */
-function meet(x: number, z: number, i: Arm, j: Arm, ri: number, rj: number) {
-  const nix = -i.dz,
-    niz = i.dx,
-    njx = -j.dz,
-    njz = j.dx
-  const det = -i.dx * j.dz + j.dx * i.dz
-  if (Math.abs(det) < 0.22) {
-    // Nearly one straight kerb, or two streets leaving almost together.
-    const along = i.dx * j.dx + i.dz * j.dz > 0 ? 22 : 0
-    return {
-      t: along,
-      s: along,
-      x: x + (nix * ri - njx * rj) / 2 + i.dx * along,
-      z: z + (niz * ri - njz * rj) / 2 + i.dz * along,
-    }
-  }
-  const rx = -njx * rj - nix * ri,
-    rz = -njz * rj - niz * ri,
-    t = (-rx * j.dz + j.dx * rz) / det,
-    s = (i.dx * rz - i.dz * rx) / det
-  return { t, s, x: x + nix * ri + i.dx * t, z: z + niz * ri + i.dz * t }
-}
+import { LIFT, Occ, FINE, junctions, type Layout } from './plan'
+import { blocks, lamplight } from './ground'
+import { lampShine, makeStreetSurfaces } from './street-surface'
 
 const paint = (g: T.BufferGeometry, colour: string) => {
   const flat = g.index ? g.toNonIndexed() : g
@@ -313,151 +44,22 @@ export function makeStreets(ctx: Context, plan: Layout) {
     textures: T.Texture[] = []
   const rnd = random(plan.spec.seed + 404)
   const wet = { value: ctx.sky.state.preset?.rain ?? 0 }
-  const tar = roadMaterial(ctx, plan, wet)
-  materials.push(tar)
   const { roads, edges } = plan
 
-  // ---- surfaces, in tiles so only what is in view is drawn
-  const tiles = new Map<string, ReturnType<typeof paver>>()
-  const tile = (x: number, z: number) => {
-    const key = `${Math.floor(x / 900)}:${Math.floor(z / 900)}`
-    let t = tiles.get(key)
-    if (!t) tiles.set(key, (t = paver(plan)))
-    return t
+  // ---- carriageways, kerbs and pavements
+  const surfaces = makeStreetSurfaces(ctx, plan, wet)
+  materials.push(surfaces.material)
+  for (const mesh of surfaces.meshes) {
+    geometries.push(mesh.geometry)
+    root.add(mesh)
   }
-  // Every street stops short of its junctions, which are then drawn once, so nothing overlaps.
-  const arms: Arm[][] = roads.nodes.map(() => [])
-  const trims = edges.map(() => [0, 0]),
-    crowded = edges.map(() => [false, false])
-  edges.forEach((e, k) => {
-    for (const [from, to] of [
-      [e.a, e.b],
-      [e.b, e.a],
-    ]) {
-      const a = roads.nodes[from],
-        b = roads.nodes[to],
-        len = Math.hypot(b.x - a.x, b.z - a.z)
-      arms[from].push({
-        edge: k,
-        dx: (b.x - a.x) / len,
-        dz: (b.z - a.z) / len,
-        half: e.half,
-        walk: e.bridge >= 0 ? 2.6 : 3.6,
-        len,
-        trim: 0,
-      })
-    }
-  })
-  roads.nodes.forEach((p, n) => {
-    const list = arms[n].sort((a, b) => Math.atan2(a.dz, a.dx) - Math.atan2(b.dz, b.dx))
-    if (list.length < 2) return
-    list.forEach((i, k) => {
-      const j = list[(k + 1) % list.length],
-        m = meet(p.x, p.z, i, j, i.half + i.walk, j.half + j.walk)
-      i.trim = Math.max(i.trim, m.t)
-      j.trim = Math.max(j.trim, m.s)
-    })
-    for (const a of list) {
-      const room = Math.min(30, a.len * 0.47),
-        end = edges[a.edge].a === n ? 0 : 1
-      // Where there is no room to stop short, the street runs into its neighbour: leave that end unpainted.
-      crowded[a.edge][end] = a.trim > room + 1
-      a.trim = Math.min(a.trim, room)
-      trims[a.edge][end] = a.trim
-    }
-  })
-  const seedOf = (k: number) => ((k * 0.61803) % 1) + 0.0001
-  edges.forEach((e, k) => {
-    const a = roads.nodes[e.a],
-      b = roads.nodes[e.b],
-      p = tile(a.x, a.z),
-      h = e.half,
-      len = Math.hypot(b.x - a.x, b.z - a.z),
-      [from, end] = trims[k],
-      to = len - end
-    if (to - from < 0.2) return
-    // Only real crossroads get stop lines and crossings; the paint is told where each end lies.
-    const mark = (n: number, trim: number, tight: boolean) =>
-      arms[n].length > 2 && !tight ? Math.max(0.6, trim) : 0
-    // Streets that overlap are stacked in a fixed order, so their paint never flickers through.
-    const lift = 0.122 + (k % 5) * 0.0035
-    p.strip(a.x, a.z, b.x, b.z, from, to, [-h, -h * 0.5, 0, h * 0.5, h], lift, h, [
-      mark(e.a, from, crowded[k][0]),
-      mark(e.b, end, crowded[k][1]),
-      0,
-      seedOf(k),
-    ])
-    const walk = e.bridge >= 0 ? 2.6 : 3.6
-    for (const side of [-1, 1]) {
-      const offs = [h, h + walk].map((v) => v * side).sort((x, y) => x - y)
-      p.strip(a.x, a.z, b.x, b.z, from, to, offs, 0.075, h, [0, 0, 2, seedOf(k)])
-    }
-  })
+  const { trims } = junctions(roads, edges)
   const { m, bits } = plan.occ,
     half = plan.extent / 2
   const open = (x: number, z: number, block: number) => {
     const i = Math.floor((x + half) / FINE),
       j = Math.floor((z + half) / FINE)
     return i >= 0 && j >= 0 && i < m && j < m && !(bits[j * m + i] & block)
-  }
-  roads.nodes.forEach((n, index) => {
-    const list = arms[index]
-    if (!list.length) return
-    const p = tile(n.x, n.z),
-      seed = seedOf(list[0].edge)
-    if (list.length === 1) {
-      // A dead end widens into a turning circle where there is room, or just rounds off.
-      const a = list[0],
-        room = a.half * 1.6
-      const roomy = Array.from({ length: 8 }, (_, i) => (i / 8) * Math.PI * 2).every((q) =>
-        open(n.x + Math.cos(q) * (room + 2), n.z + Math.sin(q) * (room + 2), Occ.lot | Occ.water),
-      )
-      const r = roomy ? room : a.half,
-        out = Math.atan2(-a.dz, -a.dx),
-        span = roomy ? Math.PI : Math.PI / 2,
-        rim = (radius: number) =>
-          Array.from({ length: 17 }, (_, i) => {
-            const q = out - span + (i / 16) * span * 2
-            return [n.x + Math.cos(q) * radius, n.z + Math.sin(q) * radius]
-          })
-      p.fan(n.x, n.z, rim(r), 0.122, r, [0, 0, 1, seed])
-      p.ribbon(rim(r), rim(r + a.walk), 0.07, r, [0, 0, 3, seed])
-      return
-    }
-    const rim: number[][] = []
-    list.forEach((i, k) => {
-      const j = list[(k + 1) % list.length]
-      const at = (a: Arm, off: number) => [n.x + a.dx * a.trim - a.dz * off, n.z + a.dz * a.trim + a.dx * off]
-      const kerb = meet(n.x, n.z, i, j, i.half, j.half),
-        outer = meet(n.x, n.z, i, j, i.half + i.walk, j.half + j.walk)
-      // Past this the corner of two nearly parallel streets runs off; cut it straight.
-      const control = (c: { x: number; z: number }, a: number[], b: number[]) =>
-        Math.hypot(c.x - n.x, c.z - n.z) > 45 ? [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] : [c.x, c.z]
-      const a = at(i, i.half),
-        b = at(j, -j.half),
-        // A straight run past a side street needs no rounding.
-        steps = i.dx * j.dx + i.dz * j.dz < -0.93 ? 1 : 3,
-        inner = curve(a, control(kerb, a, b), b, steps)
-      const c = at(i, i.half + i.walk),
-        d = at(j, -j.half - j.walk)
-      rim.push(at(i, -i.half), ...inner.slice(0, -1))
-      p.ribbon(inner, curve(c, control(outer, c, d), d, steps), 0.072, Math.min(i.half, j.half), [
-        0,
-        0,
-        3,
-        seed,
-      ])
-    })
-    p.fan(n.x, n.z, rim, 0.141, list[0].half, [0, 0, 1, seed])
-  })
-  for (const t of tiles.values()) {
-    const g = t.geometry()
-    geometries.push(g)
-    const mesh = new T.Mesh(g, tar)
-    mesh.receiveShadow = true
-    mesh.name = 'road'
-    mesh.renderOrder = -13
-    root.add(mesh)
   }
 
   // ---- instanced furniture, again tiled
@@ -588,6 +190,13 @@ export function makeStreets(ctx: Context, plan: Layout) {
   })
   materials.push(pool)
   scatter('lampGlow', new T.PlaneGeometry(19, 19).rotateX(-Math.PI / 2), pool, pools, { far: 4200, order: 920 })
+  const shine = lampShine(plan, lamps)
+  materials.push(shine.material)
+  textures.push(...shine.textures)
+  for (const mesh of shine.meshes) {
+    geometries.push(mesh.geometry)
+    root.add(mesh)
+  }
   scatter(
     'benches',
     merge([
@@ -1012,6 +621,12 @@ export function makeStreets(ctx: Context, plan: Layout) {
       pool.opacity = lit * (name === 'night' ? 0.045 : name === 'storm' ? 0.04 : 0.03)
       lamplight.lampPower.value = lit * (name === 'night' ? 1.5 : name === 'storm' ? 0.8 : 0.5)
       wet.value = ctx.sky.state.preset?.rain ?? 0
+      // Lamps mirror only in a wet road.
+      // Kerb stones are the last of each road mesh's triangles. Low leaves them to the painted edge.
+      for (const { geometry } of surfaces.meshes)
+        geometry.setDrawRange(0, spare ? geometry.userData.flat : Infinity)
+      shine.material.uniforms.gain.value = lit * wet.value * 3.3
+      for (const mesh of shine.meshes) mesh.visible = lit * wet.value > 0.05
       nearCars.update(eye)
       for (const c of culled) {
         c.mesh.visible = Math.hypot(c.x - eye.x, eye.y, c.z - eye.z) < (spare ? c.far * 0.55 : c.far) + 500

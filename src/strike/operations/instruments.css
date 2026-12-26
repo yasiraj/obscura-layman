@@ -191,3 +191,39 @@
   padding: 0 0.28em;
   background: #0711193d;
 }
+
+.mr-pulses {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding-top: 0.6em;
+  gap: 1em;
+}
+.mr-pulse-row {
+  display: flex;
+  align-items: center;
+  gap: 0.32em;
+  justify-content: center;
+}
+.mr-pulse-row:first-child {
+  color: var(--blue);
+}
+.mr-pulse-name {
+  font: 500 0.82em var(--mono);
+  text-transform: uppercase;
+  margin-right: 0.4em;
+  white-space: nowrap;
+}
+.mr-pulse-row i {
+  display: block;
+  width: 0.54em;
+  height: 0.54em;
+  border-radius: 0.3em;
+  background: currentColor;
+}
+.mr-pulse-row .mr-long {
+  width: 1.38em;
+}
+.mr-pulse-row i.lit {
+  background: #fff8cf;
+  box-shadow: 0 0 0.68em 0.26em #ffbc5b;
+}

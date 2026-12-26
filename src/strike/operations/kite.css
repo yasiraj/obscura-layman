@@ -1,0 +1,249 @@
+/* Kite's readouts stay in the corners, leaving the path to each ring clear. */
+.strike-hud .kt-hud {
+  --gold: #ffca80;
+  --pane: linear-gradient(105deg, #081219ed, #0a161dcc);
+  --hair: #d5efff35;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  font-size: clamp(12px, min(1.08vw, 1.85vh), 24px);
+  color: #f6f9fb;
+  font-variant-numeric: tabular-nums;
+  background: linear-gradient(180deg, #07131d75, transparent 17%, transparent 78%, #06131c6b);
+}
+.strike-hud .kt-glass {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.strike-hud .kt-hud :is(.kt-left, .kt-lower, .kt-right, .kt-nav, .kt-notice, .kt-keys, .kt-brief) {
+  position: absolute;
+  background: var(--pane);
+  border: 1px solid var(--hair);
+  border-radius: 3px;
+}
+.strike-hud .kt-left,
+.strike-hud .kt-right {
+  top: 1.6em;
+  padding: 1em 1.22em;
+}
+.strike-hud .kt-left {
+  left: 1.6em;
+  min-width: 15.2em;
+}
+.strike-hud .kt-right {
+  right: 1.6em;
+  text-align: right;
+}
+.strike-hud .kt-tag {
+  font: 400 0.83em/1.26 var(--mono);
+  color: var(--gold);
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+}
+.strike-hud .kt-title {
+  font-size: 1.8em;
+  font-weight: 650;
+  line-height: 1.3;
+  letter-spacing: -0.03em;
+}
+.strike-hud .kt-record {
+  font: 400 0.93em/1.45 var(--mono);
+  color: #d6e1e9;
+}
+.strike-hud .kt-right .kt-record {
+  margin-top: 0.34em;
+}
+.strike-hud .kt-progress {
+  background: #cfddf029;
+  height: 3px;
+  margin-top: 0.65em;
+}
+.strike-hud .kt-fill {
+  height: 100%;
+  background: var(--gold);
+  transform-origin: left;
+}
+.strike-hud :is(.kt-nav, .kt-notice, .kt-count, .kt-keys) {
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+.strike-hud .kt-nav {
+  top: 4.35em;
+  font: 400 1em/1.36 var(--mono);
+  padding: 0.55em 1.15em;
+  white-space: pre;
+}
+.strike-hud .kt-notice {
+  top: 18.5%;
+  font-weight: 600;
+  padding: 0.65em 1.2em;
+  white-space: pre;
+}
+.strike-hud .kt-lower {
+  right: 1.6em;
+  bottom: 5.75em;
+  display: flex;
+  padding: 0.9em 0;
+}
+.strike-hud .kt-gauge {
+  padding: 0 1em;
+  min-width: 5.5em;
+  text-align: right;
+}
+.strike-hud .kt-gauge + .kt-gauge {
+  border-left: 1px solid var(--hair);
+}
+.strike-hud .kt-value {
+  font-size: 1.65em;
+  line-height: 1.1;
+  font-weight: 620;
+}
+.strike-hud .kt-unit {
+  font: 400 0.8em/1.7 var(--mono);
+  color: #c2d6e0;
+}
+.strike-hud .kt-keys {
+  display: flex;
+  align-items: center;
+  gap: 1.4em;
+  bottom: 1.5em;
+  padding: 0.85em 1.35em;
+  font-size: 0.94em;
+}
+.strike-hud .kt-keys kbd {
+  font: 500 0.93em var(--mono);
+  margin-right: 0.45em;
+  color: var(--gold);
+}
+.strike-hud .kt-count {
+  position: absolute;
+  top: 35%;
+  font-size: 6em;
+  text-shadow: 0 0.04em 0.14em #091218bb;
+  font-weight: 690;
+}
+.strike-hud .kt-brief {
+  top: 48%;
+  left: 6vw;
+  transform: translateY(-50%);
+  width: min(32em, 45vw);
+  padding: 2em;
+  background: linear-gradient(115deg, #081219f7, #0a161de0);
+  box-shadow: 0 0.65em 2.2em #0003;
+}
+.strike-hud .kt-heading {
+  font-size: 2.55em;
+  font-weight: 710;
+  line-height: 1.13;
+  letter-spacing: -0.046em;
+  margin: 0.26em 0;
+}
+.strike-hud .kt-desc {
+  font-size: 1.03em;
+  color: #e0e9ef;
+  line-height: 1.55;
+  max-width: 38ch;
+}
+.strike-hud .kt-medals {
+  display: flex;
+  justify-content: space-between;
+  gap: 1em;
+  padding: 1.35em 0;
+  margin: 1.4em 0 1.1em;
+  border-block: 1px solid var(--hair);
+}
+.strike-hud .kt-time {
+  font: 500 1.16em/1.7 var(--mono);
+}
+.strike-hud .kt-goal:nth-child(2) .kt-tag {
+  color: #c9dce9;
+}
+.strike-hud .kt-goal:nth-child(3) .kt-tag {
+  color: #efab88;
+}
+.strike-hud .kt-best {
+  font-size: 0.95em;
+  color: #e1e9ee;
+  line-height: 1.54;
+}
+.strike-hud .kt-enter {
+  white-space: pre;
+  display: inline-block;
+  background: var(--gold);
+  color: #111a21;
+  font-weight: 650;
+  padding: 0.8em 1.2em;
+  border-radius: 3px;
+  margin-top: 1.36em;
+}
+@media (max-width: 960px) {
+  .strike-hud .kt-keys {
+    font-size: 0.9em;
+    gap: 0.93em;
+  }
+  .strike-hud .kt-left,
+  .strike-hud .kt-right {
+    font-size: 0.93em;
+  }
+  .strike-hud .kt-nav {
+    top: 4.4em;
+  }
+  .strike-hud .kt-notice {
+    top: 23%;
+  }
+  .strike-hud .kt-brief {
+    width: 46vw;
+    font-size: 0.96em;
+    padding: 1.4em;
+  }
+}
+@media (max-width: 790px) {
+  .strike-hud .kt-keys {
+    display: none;
+  }
+  .strike-hud .kt-right {
+    display: none;
+  }
+  .strike-hud .kt-left {
+    font-size: 0.82em;
+    left: 1em;
+    top: 1em;
+    min-width: 0;
+  }
+  .strike-hud .kt-brief {
+    width: min(30em, 90vw);
+    max-height: 92vh;
+    font-size: 0.9em;
+  }
+  .strike-hud .kt-lower {
+    bottom: 1.2em;
+  }
+}
+@media (max-height: 480px) {
+  .strike-hud .kt-keys {
+    display: none;
+  }
+  .strike-hud .kt-brief {
+    font-size: 0.81em;
+    padding: 1em;
+  }
+  .strike-hud .kt-medals {
+    padding: 0.5em 0;
+    margin: 0.6em 0;
+  }
+}
+.mr-home .kt-options .mr-field[hidden] {
+  display: none;
+}
+.mr-home .kt-options [aria-label='Aircraft'] > .mr-option {
+  font-size: 0.86em;
+  padding-inline: 0.5em;
+}
+@media (max-width: 1140px) {
+  .mr-home .kt-options [aria-label='Aircraft'] > .mr-option {
+    white-space: normal;
+  }
+}

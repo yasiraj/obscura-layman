@@ -81,3 +81,34 @@ test('hush drops everything, and speech works again afterwards', async () => {
   assert.deepEqual(heard, ['assess', 'missile'])
   sound.dispose()
 })
+
+test('a line waiting when paused keeps its caption and starts only after resume', async () => {
+  const { sound, heard } = listen()
+  sound.pause(true)
+  void sound.say(lines.seaGuide)
+  await settle()
+  assert.deepEqual(heard, [])
+  sound.pause(false)
+  await settle()
+  assert.deepEqual(heard, ['seaGuide'])
+  sound.dispose()
+})
+
+test('changing assignment retires queued advice and preserves the current sentence and warning', async () => {
+  const { sound, heard } = listen()
+  let complete = false
+  void sound.say(lines.loadDown).then(() => {
+    complete = true
+  })
+  const wait = sound.say(lines.winchGuide)
+  void sound.say(lines.minuteLeft)
+  await settle()
+  sound.discardPending('loadDown', 'winchGuide')
+  await wait
+  assert.equal(complete, false)
+  assert.deepEqual(heard, ['loadDown'])
+  await sound.say(lines.loadDown)
+  await settle()
+  assert.deepEqual(heard, ['loadDown', 'minuteLeft'])
+  sound.dispose()
+})

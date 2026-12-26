@@ -2,6 +2,7 @@
 import * as T from 'three'
 import type { Craft } from '../contract'
 import type { Part } from './kit'
+import { roadGround } from './road-detail'
 import type { P3, Skin } from './sheet'
 import { blur, contactShadow, flame, glass, surface, wake, type Uniforms } from './surface'
 
@@ -25,6 +26,8 @@ export interface Style {
   glassLook?: [string, number]
   /** stands on the ground, so it gets a contact shadow */
   ground?: boolean
+  /** a road vehicle: at night the patch under it carries the light of its lamps too */
+  road?: boolean
   /** exhaust point, length and half width of the haze trail */
   wake?: [P3, number, number]
   flame?: T.BufferGeometry
@@ -54,6 +57,7 @@ export class Rig implements Craft {
   private flame?: T.ShaderMaterial
   private pane?: T.Mesh
   private shade?: ReturnType<typeof contactShadow>
+  private road?: ReturnType<typeof roadGround>
   private trail?: ReturnType<typeof wake>
   private disc?: T.Mesh
   private last = -1
@@ -96,10 +100,11 @@ export class Rig implements Craft {
     const f = add(style.flame, () => (this.flame = flame()), 'flame')
     if (f) f.frustumCulled = false
     if (style.ground) {
-      this.shade = contactShadow()
-      const m = this.shade.mesh
+      if (style.road) this.road = roadGround(this.half)
+      else this.shade = contactShadow()
+      const m = (this.road ?? this.shade)!.mesh
       m.name = 'contact'
-      m.scale.set(this.half.x * 3.1, 1, this.half.z * 2.6)
+      if (!style.road) m.scale.set(this.half.x * 3.1, 1, this.half.z * 2.6)
       m.position.y = 0.045
       this.root.add(m)
     }
@@ -128,6 +133,7 @@ export class Rig implements Craft {
     this.uniforms.uHurt.value = hurt
     const heat = hurt > 0.95 ? 0 : state.throttle
     this.lamps(state.lamps ?? 0, heat)
+    this.road?.night((state.lamps ?? 0) > 0.5 && hurt < 0.7, this.root)
     this.style.animate?.(this, hurt >= 1 ? 0 : dt, state)
     this.style.parts?.forEach((p, i) => {
       const m = this.uniforms.uPart.value[i + 1]
@@ -180,6 +186,7 @@ export class Rig implements Craft {
     this.material.dispose()
     this.extra.forEach((m) => m.dispose())
     this.shade?.release()
+    this.road?.release()
     this.trail?.dispose()
     this.release()
   }

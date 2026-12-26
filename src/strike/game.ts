@@ -5,9 +5,10 @@ import { Offline, warm } from './bytes'
 import { makeHud, type Settings } from './hud'
 import { makeInput } from './input'
 import { places } from './maps'
-import { cityFor, operationFor, type Operation } from './operations/briefs'
+import { ticketFor } from './operations/dispatch'
+import { cityFor, type Operation } from './operations/briefs'
 import { makeMeridian } from './operations/flight'
-import { campaignBook } from './operations/logbook'
+import { bookFor } from './operations/logbook'
 import { makeMission } from './mission'
 import { makePatrol } from './patrol'
 import { makePost } from './post'
@@ -141,7 +142,7 @@ export function startGame(host: HTMLElement) {
     sound.pause(false)
     const free = settings.mode === 'free'
     followUp = undefined
-    const ticket = settings.mode === 'campaign' ? operationFor(settings.operation) : null
+    const ticket = ticketFor(settings)
     const metro =
       ticket?.city ??
       (craft === 'drone' && free && settings.city && settings.city !== 'amara' ? cityFor(settings.city) : null)
@@ -247,13 +248,19 @@ export function startGame(host: HTMLElement) {
     hud.show('title')
   }
   const first = (s: Settings) =>
-    s.mode === 'campaign' ? 'drone' : s.mode === 'free' ? s.craft : stories[s.story].flights[0].craft
+    s.mode === 'campaign' || s.mode === 'dispatch'
+      ? 'drone'
+      : s.mode === 'free'
+        ? s.craft
+        : stories[s.story].flights[0].craft
   const begin = (s: Settings) => {
     sound.start()
     sound.hush()
     volumes(s)
     last = structuredClone(s)
-    if (s.mode === 'campaign') campaignBook.select(operationFor(s.operation).id)
+    delete s.revisit
+    const ticket = ticketFor(s)
+    if (ticket) bookFor(s.mode).select(ticket.id)
     void load(first(last), last, null)
   }
   hud.on = {
@@ -268,7 +275,12 @@ export function startGame(host: HTMLElement) {
     resume,
     next: () => {
       if (!followUp || state !== 'result') return
-      Object.assign(hud.settings, { operation: followUp.id, mode: 'campaign' })
+      Object.assign(
+        hud.settings,
+        last.mode === 'dispatch'
+          ? { dispatch: followUp.id, mode: 'dispatch' }
+          : { operation: followUp.id, mode: 'campaign' },
+      )
       begin(hud.settings)
     },
     retry: () => {
@@ -319,10 +331,11 @@ export function startGame(host: HTMLElement) {
   }
   hud.best(best)
   function report({ mission, free }: Tools) {
-    if (flight?.debrief && last.mode === 'campaign') {
+    const ticket = ticketFor(last)
+    if (flight?.debrief && ticket) {
       const r = flight.debrief()
       if (r.won) {
-        followUp = campaignBook.complete(operationFor(last.operation), {
+        followUp = bookFor(last.mode).complete(ticket, {
           rating: r.rating,
           score: r.score,
           difficulty: last.difficulty,
@@ -352,7 +365,7 @@ export function startGame(host: HTMLElement) {
 
   let frames = 0
   function step(dt: number) {
-    if (!flight || !tools) return
+    if (state !== 'play' || !flight || !tools) return
     renderer.info.reset()
     // Weak computers redraw the shadows every second frame.
     renderer.shadowMap.autoUpdate = post.quality !== 'low' || ++frames % 2 === 0
@@ -409,7 +422,7 @@ export function startGame(host: HTMLElement) {
     {
       group: 'Meridian · Drone crew',
       items: [
-        ['Mouse', 'Pan  /  pull to release tracking'],
+        ['Mouse', 'Pan the map when unlocked'],
         ['Wheel or Z', 'Zoom in  /  X to zoom out'],
         ['T', 'Next contact or objective'],
         ['G', 'Return to convoy or rescue drone'],
@@ -422,7 +435,63 @@ export function startGame(host: HTMLElement) {
         ['Click or Space', 'Fire  /  skip cinematic'],
         ['F', 'Show or hide escort camera'],
         ['M', 'Local or city map'],
-        ['W A S D', 'Move orbit  /  Shift for speed'],
+        ['W A S D', 'Release and pan  /  Shift for speed'],
+        ['B', 'Wide view or close-up'],
+      ],
+    },
+    {
+      group: 'Relief · Search and rescue',
+      items: [
+        ['T', 'Compare rooftop lights'],
+        ['V', 'Match the requested sensor'],
+        ['Hold E', 'Confirm a signal or lamp pattern'],
+        ['G', 'Return to the search sector'],
+        ['W A S D', 'Steer a suspended load'],
+        ['Shift', 'Fine control on a rescue'],
+        ['Hold E or Space', 'Lower  /  release to brake'],
+        ['W A S D', 'Fly over the water'],
+        ['T', 'Select the next swimmer'],
+        ['E or Click', 'Release a float over the ring'],
+      ],
+    },
+    {
+      group: 'Explore · City Free Play',
+      items: [
+        ['I', 'Accept or leave a dispatch call'],
+        ['Y', 'Pilot Kite 6 or return to patrol'],
+        ['L', 'Next place  /  Shift for previous'],
+        ['N', 'Change the conditions'],
+        ['T', 'Track passing vehicles'],
+        ['O', 'Enter or leave photo mode'],
+        ['H', 'Hide or restore the display'],
+        ['Mouse or W A S D', 'Orbit in photo mode'],
+        ['Wheel or Z X', 'Change orbit distance'],
+        ['Q E', 'Adjust the camera lens'],
+        ['K', 'Toggle the composition grid'],
+        ['Space', 'Freeze or resume the city'],
+        ['Enter or Click', 'Save to the flight album'],
+      ],
+    },
+    {
+      group: 'Kite 6 · Free flight and trials',
+      items: [
+        ['W S', 'Forward and reverse'],
+        ['A D', 'Strafe left and right'],
+        ['Q E', 'Descend and climb'],
+        ['Mouse', 'Turn and tilt the camera'],
+        ['← →', 'Turn left or right'],
+        ['Shift', 'Boost'],
+        ['Space', 'Brake to a hover'],
+        ['C', 'Chase or first-person camera'],
+        ['T', 'Toggle automatic heading'],
+        ['M', 'Local or city map'],
+        ['Enter', 'Stage a trial, start it or fly again'],
+        ['B', 'Show or hide your best flight'],
+        ['R', 'Return to the last gate  /  +3 seconds'],
+        ['G', 'Leave a trial for open flight'],
+        ['Y', 'Return to Warden 3'],
+        ['Gamepad', 'Left stick to fly, right to look'],
+        ['LT RT', 'Down and up  /  LB brake  /  RB boost'],
       ],
     },
     {

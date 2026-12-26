@@ -238,6 +238,21 @@ extension Session {
         try check(reply == [false, false, false], "The game reached the native bridge")
         try check(native.section.isEmpty && panels.offered.isEmpty && panels.printJob.isEmpty && native.window.attachedSheet == nil,
                   "A workspace command acted on the game")
+        let photo = try await web.callAsyncJavaScript("""
+          const send = (body) => webkit.messageHandlers.breakwater.postMessage(body)
+          const canvas = document.createElement("canvas")
+          const jpeg = canvas.toDataURL("image/jpeg").split(",")[1]
+          const name = "Strike-caldera-2026-12-26-12-00-00.jpg"
+          const action = "strikePhoto"
+          return [await send({action,name,jpeg:"/9j/"}),await send({action,name:"../"+name,jpeg}),
+            await send({action:'frame',name:'frame.png',png:canvas.toDataURL().split(",")[1]}),
+            await send({action,name,jpeg})]
+          """, in: nil, contentWorld: .page) as? [Bool]
+        try check(photo == [false,false,false,true], "Only a game photograph may reach the Save As sheet")
+        let file = try await waitFile(".jpg")
+        let image = NSImage(contentsOf: file)
+        try check(image?.size.width == 300 && panels.offered.count == 1, "Invalid game photograph")
+        panels.offered.removeAll()
         for address in ["./START-HERE.txt", "./NOTICES.txt", "./recordings/Asteria-Range-04.mp4", "../Info.plist", "./",
                         "https://example.org/", "http://127.0.0.1:9/strike.html", "data:text/html,x", "about:blank"] {
             _ = try await web.callAsyncJavaScript("location.href = address", arguments: ["address": address], in: nil, contentWorld: .page)

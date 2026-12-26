@@ -1,18 +1,35 @@
 /** Strike's main menu. Chapter art comes from the same cities the flight will load. */
 import './hangar.css'
+import './dispatch.css'
 import type { Settings } from '../hud'
 import { logo, icon } from '../icons'
 import { cities, type CitySpec } from '../metro/atlas'
 import { order, stories, type StoryId } from '../stories'
 import { operations, operationFor, type Operation } from './briefs'
-import { campaignBook } from './logbook'
-import { brief } from './rules'
+import { countFrames, roll, dataUrl, discard, exportFrame, temporary, rollSize } from './album'
+import { campaignBook, dispatchBook } from './logbook'
+import { clockTime, medal, trials } from './courses'
+import { bestOf } from './trialLog'
+import {
+  conditions,
+  dailyId,
+  dailyShift,
+  dispatches,
+  dispatchFor,
+  profiles,
+  readShift,
+  shiftId,
+  isDaily,
+  type Shift,
+} from './dispatch'
+import { brief, beatName } from './rules'
 
 const images = import.meta.glob<string>('../assets/meridian/*.webp', { eager: true, import: 'default' })
 const art = (id: string) => images['../assets/meridian/' + id + '.webp']
 export const cityPicture = (id?: string) => (id ? art(id) : undefined)
 const views = {
   campaign: 'Campaign',
+  dispatch: 'Dispatch',
   mission: 'Original missions',
   free: 'Free play',
   controls: 'Controls',
@@ -140,7 +157,7 @@ export function makeHangar({
   }
   function show(tab: View) {
     view = tab
-    if (tab === 'campaign' || tab === 'mission' || tab === 'free') settings.mode = tab
+    if (tab === 'campaign' || tab === 'dispatch' || tab === 'mission' || tab === 'free') settings.mode = tab
     detail = false
     render()
   }
@@ -332,6 +349,193 @@ export function makeHangar({
       ),
     )
   }
+  let shift: Shift = readShift(settings.dispatch) ?? {
+    city: 'caldera',
+    profile: 'escort',
+    weather: 'dusk',
+    route: 1,
+  }
+  function dispatch() {
+    settings.dispatch ??= dispatchBook.data.focus
+    const mode = readShift(settings.dispatch) ? 'build' : isDaily(settings.dispatch) ? 'day' : 'cases'
+    if (mode === 'day') settings.dispatch = dailyId()
+    const panel = div('mr-dispatch ds-brief')
+    const pickers = div('ds-list')
+    pickers.setAttribute('aria-label', 'Dispatch missions')
+    const preview = div('mr-panorama ds-picture')
+    const rows = new Map<string, HTMLButtonElement>()
+    const nav = div('ds-tabs')
+    const section = (word: string, id: string, choose: () => string) => {
+      const btn = action(
+        'mr-option',
+        () => {
+          settings.dispatch = choose()
+          render()
+          content
+            .querySelector<HTMLButtonElement>('.ds-tabs [aria-pressed=true]')
+            ?.focus({ preventScroll: true })
+        },
+        word,
+      )
+      setSelected(btn, mode === id)
+      nav.append(btn)
+    }
+    section('Missions', 'cases', () => dispatchBook.data.focus)
+    section('Daily flight', 'day', () => dailyId())
+    section('Build a flight', 'build', () => shiftId(shift))
+    const count = dispatches.filter((op) => dispatchBook.data.best[op.id]).length
+    const side = div(
+      'mr-choices ds-choices',
+      div('ds-top', heading('Dispatch'), span('mr-counter', count + ' / ' + dispatches.length + ' complete')),
+      nav,
+    )
+    function describe(id: string) {
+      const op = dispatchFor(id)
+      const record = dispatchBook.data.best[id]
+      settings.dispatch = id
+      for (const [key, row] of rows) setSelected(row, key === id)
+      const place = op.city.name + '   /   ' + cap(op.weather)
+      preview.replaceChildren(
+        heroArt(op.city.id),
+        div('mr-chapter-data', label(place), el('h2', 'mr-subhead', op.name)),
+      )
+      const stats = div(
+        'mr-statrow',
+        span('', icon('radio'), op.category),
+        span('', op.beats.length + ' objectives'),
+      )
+      if (record)
+        stats.append(span('ds-best', 'Best  ' + record.rating + '  ·  ' + record.score.toLocaleString('en-GB')))
+      const body = div(
+        'ds-body',
+        stats,
+        text(op.intro),
+        div('mr-orders', label('First objective'), text(brief(op.beats[0]))),
+        difficulty(),
+        launch(mode === 'day' ? 'Fly today’s route' : mode === 'build' ? 'Launch flight' : 'Launch dispatch'),
+      )
+      panel.replaceChildren(preview, body)
+    }
+    if (mode === 'cases') {
+      for (const op of dispatches) {
+        const n = dispatchBook.data.best[op.id]
+        const button = action(
+          'ds-row',
+          () => {
+            dispatchBook.select(op.id)
+            describe(op.id)
+          },
+          span('mr-number', number(op.number)),
+          span('ds-name', op.name),
+          span('ds-city', op.city.name),
+          n ? span('mr-rating', n.rating) : chevron(true),
+        )
+        button.onkeydown = (e) => {
+          if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+          e.preventDefault()
+          const step = e.key === 'ArrowDown' ? 1 : -1
+          const next = dispatches[(op.number - 1 + step + dispatches.length) % dispatches.length]
+          rows.get(next.id)?.focus()
+          rows.get(next.id)?.click()
+        }
+        rows.set(op.id, button)
+        pickers.append(button)
+      }
+      side.append(pickers)
+    } else if (mode === 'day') {
+      const op = dispatchFor(settings.dispatch)
+      const card = div(
+        'ds-day',
+        div(
+          'mr-overline',
+          stripe(),
+          new Date().toLocaleDateString('en-GB', { weekday: 'long', month: 'long', day: 'numeric' }),
+        ),
+        el('h2', 'mr-subhead', op.city.name),
+        text(
+          'One route for everyone today. Try it again to improve your score. The route changes at local midnight.',
+        ),
+      )
+      const steps = el('ol', 'ds-stops')
+      op.beats.forEach((b, i) => steps.append(el('li', '', span('mr-number', number(i + 1)), beatName(b))))
+      card.append(
+        steps,
+        action(
+          'mr-secondary',
+          () => {
+            shift = dailyShift(op.id)
+            settings.dispatch = shiftId(shift)
+            render()
+          },
+          'Customise this flight',
+          chevron(true),
+        ),
+      )
+      side.append(card)
+    } else {
+      const update = () => describe(shiftId(shift))
+      const route = el('input', 'mr-select ds-route')
+      route.type = 'number'
+      route.min = '1'
+      route.max = '9999'
+      route.step = '1'
+      route.value = String(shift.route)
+      route.setAttribute('aria-label', 'Route number')
+      route.oninput = () => {
+        if (route.valueAsNumber >= 1 && route.valueAsNumber <= 9999 && Number.isInteger(route.valueAsNumber)) {
+          shift.route = route.valueAsNumber
+          update()
+        }
+      }
+      route.onchange = () => (route.value = String(shift.route))
+      const roll = action(
+        'mr-secondary',
+        () => {
+          shift.route = 1 + Math.floor(Math.random() * 9999)
+          route.value = String(shift.route)
+          update()
+        },
+        icon('rotate-ccw'),
+        'Random route',
+      )
+      side.append(
+        div(
+          'ds-builder',
+          select('Assignment', Object.entries(profiles) as [Shift['profile'], string][], shift.profile, (v) => {
+            shift.profile = v
+            update()
+          }),
+          select(
+            'City',
+            cities.map((c) => [c.id, c.name] as const),
+            shift.city,
+            (v) => {
+              shift.city = v
+              update()
+            },
+          ),
+          options(
+            'Conditions',
+            conditions.map((w) => [w, cap(w)] as const),
+            shift.weather,
+            (v) => {
+              shift.weather = v
+              update()
+            },
+          ),
+          div('mr-field', label('Route number'), div('ds-roll', route, roll)),
+          text('Use the same assignment, city, conditions and number to fly this route again.'),
+        ),
+      )
+    }
+    describe(settings.dispatch)
+    content.append(div('mr-page ds-page', div('mr-two ds-grid', side, panel)))
+    if (mode === 'cases') {
+      const active = rows.get(settings.dispatch)
+      if (active && active.offsetTop + active.offsetHeight > pickers.clientHeight)
+        pickers.scrollTop = active.offsetTop - pickers.clientHeight + active.offsetHeight
+    }
+  }
   function original() {
     const picks = div('mr-picks')
     const panel = div('mr-dispatch')
@@ -384,19 +588,257 @@ export function makeHangar({
       ),
     )
   }
+  let albumOpen = false
+  let releaseAlbum: (() => void) | undefined
+  function gallery() {
+    const page = div('mr-page fp-album')
+    const close = () => {
+      albumOpen = false
+      render()
+      content.querySelector<HTMLButtonElement>('.fp-menu button')?.focus()
+    }
+    const back = action('mr-secondary', close, chevron(false), 'Free play')
+    const stats = div('fp-roll')
+    const preview = div('fp-preview', div('fp-empty', 'Opening album…'))
+    const details = div('fp-tools')
+    const strip = div('fp-previews')
+    const feedback = span('fp-alert')
+    feedback.setAttribute('role', 'status')
+    const title = div('fp-track', div('fp-roll', back, heading('Flight album')), stats)
+    page.append(title, preview, details, strip, feedback)
+    content.append(page)
+    back.focus({ preventScroll: true })
+    const urls: string[] = []
+    let full = '',
+      selected = 0,
+      active = true
+    releaseAlbum = () => {
+      active = false
+      for (const url of urls) URL.revokeObjectURL(url)
+      if (full) URL.revokeObjectURL(full)
+    }
+    void roll().then((photos) => {
+      if (!active) return
+      const taken = new Set(photos.filter((f) => f.landmark).map((f) => f.city))
+      const bars = div('fp-badges')
+      for (const city of cities) {
+        const tick = el('i', taken.has(city.id) ? 'taken' : '')
+        tick.title = city.landmark
+        bars.append(tick)
+      }
+      stats.append(
+        label(photos.length + ' / ' + rollSize + ' shots'),
+        bars,
+        label(taken.size + ' / 10 landmarks'),
+      )
+      if (!photos.length) {
+        details.hidden = strip.hidden = true
+        preview.replaceChildren(
+          heroArt('warden'),
+          div(
+            'fp-empty',
+            'Fly a drone over a Meridian city. Press O for photo mode, then Enter to save your first shot. Each of the ten cities has a landmark to collect.',
+          ),
+        )
+        return
+      }
+      const thumbs = photos.map((photo, i) => {
+        const thumb = el('img', '')
+        thumb.src = dataUrl(photo.thumb)
+        urls.push(thumb.src)
+        thumb.alt = ''
+        const pick = action('fp-pic', () => display(i), thumb)
+        pick.setAttribute('aria-label', 'View ' + photo.name + '  ·  Photo ' + (i + 1))
+        strip.append(pick)
+        return pick
+      })
+      function display(index: number) {
+        selected = (index + photos.length) % photos.length
+        const photo = photos[selected]
+        thumbs.forEach((btn, i) => setSelected(btn, selected === i))
+        thumbs[selected].scrollIntoView({ block: 'nearest', inline: 'nearest' })
+        if (full) URL.revokeObjectURL(full)
+        const image = el('img', 'fp-image')
+        image.src = full = dataUrl(photo.jpg)
+        image.alt = photo.name + ' in ' + photo.weather
+        preview.replaceChildren(image)
+        const city = cities.find((c) => c.id === photo.city)!
+        const saved = temporary(photo.id)
+        feedback.textContent = saved ? 'Session copy  ·  Export before you quit.' : ''
+        const info = div(
+          'fp-info',
+          el('h2', 'mr-subhead', photo.name),
+          label(
+            [
+              city.name,
+              photo.weather,
+              photo.sensor,
+              photo.width + ' × ' + photo.height,
+              new Date(photo.id).toLocaleDateString(),
+            ].join('  /  '),
+          ),
+        )
+        const actions = div('fp-controls')
+        const remove = action(
+          'mr-secondary',
+          () => {
+            const confirm = action(
+              'mr-secondary',
+              () => {
+                confirm.disabled = true
+                void discard(photo.id)
+                  .then(() => {
+                    if (active) render()
+                  })
+                  .catch(() => {
+                    feedback.textContent = 'Could not remove this photo.'
+                    confirm.disabled = false
+                  })
+              },
+              'Remove photo',
+            )
+            const cancel = action(
+              'mr-secondary',
+              () => {
+                restore()
+                remove.focus()
+              },
+              'Cancel',
+            )
+            actions.replaceChildren(cancel, confirm)
+            cancel.focus()
+          },
+          'Remove',
+        )
+        const save = action(
+          'mr-secondary fp-save',
+          () => {
+            save.disabled = true
+            void exportFrame(photo)
+              .then((ok) => {
+                if (active && selected === index)
+                  feedback.textContent = ok ? 'Photo exported.' : 'Export cancelled.'
+              })
+              .catch(() => {
+                if (active) feedback.textContent = 'Could not export. Try again.'
+              })
+              .finally(() => {
+                save.disabled = false
+              })
+          },
+          'Export JPEG',
+        )
+        const visit = action(
+          'mr-secondary',
+          () => {
+            const { jpg, thumb, ...frame } = photo
+            delete settings.kite
+            Object.assign(settings, {
+              craft: 'drone',
+              city: photo.city,
+              weather: photo.weather,
+              revisit: frame,
+            })
+            albumOpen = false
+            render()
+            start.click()
+          },
+          'Fly here',
+          chevron(true),
+        )
+        const restore = () => actions.replaceChildren(remove, save, visit)
+        restore()
+        details.replaceChildren(info, actions)
+      }
+      page.onkeydown = (e) => {
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+        e.preventDefault()
+        display(selected + (e.key === 'ArrowLeft' ? -1 : 1))
+        thumbs[selected].focus({ preventScroll: true })
+      }
+      display(0)
+    })
+  }
   function free() {
     settings.city ??= 'caldera'
     const preview = div('mr-preview')
+    const album = action(
+      'mr-secondary',
+      () => {
+        albumOpen = true
+        render()
+      },
+      'Flight album',
+    )
+    void countFrames().then((n) => {
+      if (n && album.isConnected) album.textContent = 'Flight album  ·  ' + n
+    })
+    const tip = div('fp-tip')
     const place = div('mr-field')
+    let flight = settings.kite ?? 'trial'
+    const choice = options(
+      'Flight',
+      [
+        ['trial', 'Flight trials'],
+        ['roam', 'Open flight'],
+      ] as const,
+      flight,
+      (v) => {
+        settings.kite = flight = v
+        refresh()
+      },
+    )
+    const launchFree = launch('Start free play')
     function refresh() {
       const jet = settings.craft === 'jet'
       const city = cities.find((c) => c.id === settings.city)
-      const name = jet ? maps[settings.map] : (city?.name ?? 'Port Amara')
-      const line = jet
-        ? 'Tern 21  /  Manual flight'
-        : city
-          ? city.region + '  /  ' + (city.extent / 1000).toFixed(1) + ' km across'
-          : 'Warden 3  /  Original city'
+      const trial = !jet && city && settings.kite === 'trial' ? trials[city.id] : undefined
+      const record = trial && city ? bestOf(city.id) : undefined
+      tip.hidden = jet || !city
+      choice.hidden = !settings.kite
+      launchFree.lastChild!.textContent = trial
+        ? 'Stage time trial'
+        : settings.kite
+          ? 'Fly Kite 6'
+          : 'Start free play'
+      if (trial && city)
+        tip.replaceChildren(
+          el('kbd', '', 'Gold'),
+          clockTime(trial.gold),
+          el('kbd', '', 'Best'),
+          record ? clockTime(record.time) + '  /  ' + medal(city.id, record.time) : 'No time yet',
+        )
+      else if (settings.kite)
+        tip.replaceChildren(
+          el('kbd', '', 'W A S D'),
+          'Fly',
+          el('kbd', '', 'C'),
+          'Camera',
+          el('kbd', '', 'Enter'),
+          'Time trial',
+          el('kbd', '', 'Y'),
+          'Patrol',
+        )
+      else
+        tip.replaceChildren(
+          el('kbd', '', 'I'),
+          'Take a call',
+          el('kbd', '', 'Y'),
+          'Pilot',
+          el('kbd', '', 'N'),
+          'Weather',
+          el('kbd', '', 'O'),
+          'Photo mode',
+        )
+      const name = trial ? trial.name : jet ? maps[settings.map] : (city?.name ?? 'Port Amara')
+      const line =
+        trial && city
+          ? city.name + '  /  ' + (trial.marks.length - 1) + ' gates'
+          : jet
+            ? 'Tern 21  /  Manual flight'
+            : city
+              ? city.region + '  /  ' + (city.extent / 1000).toFixed(1) + ' km across'
+              : 'Warden 3  /  Original city'
       preview.replaceChildren(
         heroArt(!jet && city ? city.id : 'warden'),
         div(
@@ -404,11 +846,15 @@ export function makeHangar({
           label(line),
           el('h2', 'mr-subhead', name),
           text(
-            !jet && city
-              ? city.terrain
-              : jet
-                ? 'Take the controls of the jet in free flight.'
-                : 'Explore the original port and its old town.',
+            trial
+              ? trial.briefing
+              : settings.kite
+                ? 'Pilot the six-rotor rescue drone. Fly through the city in chase or first-person view.'
+                : !jet && city
+                  ? city.terrain
+                  : jet
+                    ? 'Take the controls of the jet in free flight.'
+                    : 'Explore the original port and its old town.',
           ),
         ),
       )
@@ -421,7 +867,10 @@ export function makeHangar({
             })
           : select(
               'City',
-              [...cities.map((c) => [c.id, c.name] as const), ['amara', 'Port Amara'] as const],
+              [
+                ...cities.map((c) => [c.id, c.name] as const),
+                ...(settings.kite ? [] : [['amara', 'Port Amara'] as const]),
+              ],
               settings.city ?? 'caldera',
               (v) => {
                 settings.city = v
@@ -435,11 +884,19 @@ export function makeHangar({
       'Aircraft',
       [
         ['drone', 'Warden 3 · Drone'],
+        ['kite', 'Kite 6 · Lifter'],
         ['jet', 'Tern 21 · Jet'],
       ] as const,
-      settings.craft,
+      settings.kite ? 'kite' : settings.craft,
       (v) => {
-        settings.craft = v
+        if (v === 'kite') {
+          settings.craft = 'drone'
+          settings.kite = flight
+          if (settings.city === 'amara') settings.city = 'caldera'
+        } else {
+          delete settings.kite
+          settings.craft = v
+        }
         refresh()
       },
     )
@@ -460,8 +917,8 @@ export function makeHangar({
         'mr-page',
         div(
           'mr-two',
-          div('mr-choices', heading('Free play'), preview),
-          div('mr-dispatch', craft, place, weather, launch('Start free play')),
+          div('mr-choices', div('fp-menu', heading('Free play'), album), preview, tip),
+          div('mr-dispatch kt-options', craft, choice, place, weather, launchFree),
         ),
       ),
     )
@@ -504,6 +961,9 @@ export function makeHangar({
     )
   }
   function render() {
+    releaseAlbum?.()
+    releaseAlbum = undefined
+    if (view !== 'free') albumOpen = false
     title.dataset.page = detail ? 'chapter' : view
     for (const [v, btn] of tabs) {
       if (v === view) btn.setAttribute('aria-current', 'page')
@@ -515,13 +975,21 @@ export function makeHangar({
       const op = operationFor(settings.operation)
       if (detail) detailView(op)
       else overview(op)
-    } else if (view === 'free') free()
+    } else if (view === 'dispatch') dispatch()
+    else if (view === 'free') albumOpen ? gallery() : free()
     else if (view === 'mission') original()
     else if (view === 'controls') content.append(div('mr-page', heading('Controls'), controls))
     else settingsView()
   }
   title.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && (view !== 'campaign' || detail)) {
+      if (albumOpen) {
+        albumOpen = false
+        render()
+        content.querySelector<HTMLButtonElement>('.fp-menu button')?.focus()
+        e.preventDefault()
+        return
+      }
       if (detail) back()
       else show(view === 'controls' || view === 'settings' ? settings.mode : 'campaign')
       tabs.get(view)?.focus()
@@ -530,11 +998,16 @@ export function makeHangar({
   })
   return {
     title,
+    dispose() {
+      releaseAlbum?.()
+    },
     best(list: typeof grades) {
       grades = list
     },
     refresh() {
       settings.operation = campaignBook.data.focus
+      if (!settings.dispatch || settings.dispatch.startsWith('dispatch-'))
+        settings.dispatch = dispatchBook.data.focus
       view = settings.mode
       detail = false
       render()

@@ -1,17 +1,25 @@
 /** Menus and flight overlays: DOM panels plus one 2D canvas. It only draws what it is given.
  * Screen positions are CSS pixels from the top left of the host. Angles are radians. */
 import './hud.css'
+import { replayPanel } from './operations/replay'
+import type { FlightReplay } from './operations/record'
+import type { Frame } from './operations/album'
 import type { CityId } from './metro/atlas'
 import type { RadioLine, Side } from './contract'
 import { flag, icon, logo, type IconName } from './icons'
 import { stories, type StoryId } from './stories'
 import { cityPicture, makeHangar } from './operations/hangar'
-import { operationFor } from './operations/briefs'
+import { drawGuide, type RecoveryGuide } from './operations/guide'
+import { ticketFor } from './operations/dispatch'
 import { campaignBook } from './operations/logbook'
 import { angle, clamp, random } from './util'
 
 export interface Settings {
-  mode: 'mission' | 'free' | 'campaign'
+  mode: 'mission' | 'free' | 'campaign' | 'dispatch'
+  dispatch?: string
+  revisit?: Frame
+  /** In city Free Play a pilot can take control of the rescue hexacopter. */
+  kite?: 'roam' | 'trial'
   operation?: string
   city?: CityId | 'amara'
   /** Which operation mission mode plays */
@@ -71,6 +79,8 @@ export interface TacticalMap {
   heading: number
   /** Horizontal view angle of the camera */
   fov: number
+  /** Width and height on the ground, in metres, for a north-up overhead camera. */
+  footprint?: { w: number; h: number }
   /** Where the camera looks on the ground */
   aim?: { x: number; z: number } | null
   points: MapPoint[]
@@ -100,6 +110,9 @@ export interface DroneView {
   lock: number
   /** Seconds to impact; below 0 when nothing is in the air */
   impact: number
+  /** A projectile is already on its way to this contact. */
+  trackingShot?: boolean
+  guide?: RecoveryGuide
   /** People inside the blast radius; below 0 hides the readout */
   civilians: number
   blastRadius: number
@@ -185,6 +198,7 @@ export interface Result {
   score: number
   accuracy: number
   defended?: number
+  replay?: FlightReplay
   seconds: number
   rows: { label: string; points: number }[]
   civilianDead: number
@@ -1027,15 +1041,27 @@ export function makeHud(host: HTMLElement): Hud {
       c.lineTo(x0 + size, y0 + (size * i) / 4)
     }
     c.stroke()
-    const dir = m.heading - Math.PI / 2
-    c.beginPath()
-    c.moveTo(cx, cy)
-    c.arc(cx, cy, size * 0.48, dir - m.fov / 2, dir + m.fov / 2)
-    c.closePath()
-    c.fillStyle = 'rgba(100,175,255,.2)'
-    c.fill()
-    c.strokeStyle = 'rgba(100,175,255,.6)'
-    c.stroke()
+    if (m.footprint && m.aim) {
+      const x = cx + (m.aim.x - m.x) * k
+      const y = cy + (m.aim.z - m.z) * k
+      const w = Math.max(m.footprint.w * k, 15 * s)
+      const h = Math.max(m.footprint.h * k, 10 * s)
+      c.fillStyle = 'rgba(117,197,245,.14)'
+      c.strokeStyle = 'rgba(166,221,255,.92)'
+      c.lineWidth = 1.3 * s
+      c.fillRect(x - w / 2, y - h / 2, w, h)
+      c.strokeRect(x - w / 2, y - h / 2, w, h)
+    } else if (m.fov > 0) {
+      const dir = m.heading - Math.PI / 2
+      c.beginPath()
+      c.moveTo(cx, cy)
+      c.arc(cx, cy, size * 0.48, dir - m.fov / 2, dir + m.fov / 2)
+      c.closePath()
+      c.fillStyle = 'rgba(100,175,255,.2)'
+      c.fill()
+      c.strokeStyle = 'rgba(100,175,255,.6)'
+      c.stroke()
+    }
     for (let i = 0; i < Math.min(m.count, m.points.length); i++) {
       const p = m.points[i]
       const x = cx + (p.x - m.x) * k
@@ -1083,17 +1109,19 @@ export function makeHud(host: HTMLElement): Hud {
       c.lineTo(x, y + 5 * s)
       line('#fff', 1.4)
     }
-    c.translate(cx, cy)
-    c.rotate(m.heading)
-    c.beginPath()
-    c.moveTo(0, -8 * s)
-    c.lineTo(6 * s, 7 * s)
-    c.lineTo(0, 4 * s)
-    c.lineTo(-6 * s, 7 * s)
-    c.closePath()
-    line(BLUE, 1)
-    c.fillStyle = '#fff'
-    c.fill()
+    if (!m.footprint) {
+      c.translate(cx, cy)
+      c.rotate(m.heading)
+      c.beginPath()
+      c.moveTo(0, -8 * s)
+      c.lineTo(6 * s, 7 * s)
+      c.lineTo(0, 4 * s)
+      c.lineTo(-6 * s, 7 * s)
+      c.closePath()
+      line(BLUE, 1)
+      c.fillStyle = '#fff'
+      c.fill()
+    }
     c.restore()
     text('N', x0 + size - 13 * s, y0 + 17 * s, '#fff', F.label)
     text(metres(m.range / 2), x0 + 9 * s, y0 + size - 15 * s, INK, F.tiny, 'left')
@@ -1118,6 +1146,12 @@ export function makeHud(host: HTMLElement): Hud {
     if (v.civilians >= 0) claim(x - 140 * s, y + 158 * s, 280 * s, 42 * s)
     if (v.hold) claim(x - 100 * s, y - 146 * s, 200 * s, 36 * s)
     drawMarks(v.marks, v.markCount)
+    if (v.guide) drawGuide(c, v.guide, x, y, s)
+    if (v.guide?.type === 'sling' || v.guide?.type === 'lifeline') {
+      tape(v.heading, INK, null)
+      drawMap(v.map)
+      return
+    }
     // Camera frame
     const fw = 250 * s
     const fh = 150 * s
@@ -1144,7 +1178,14 @@ export function makeHud(host: HTMLElement): Hud {
     c.arc(x, y, 1.8 * s, 0, TAU)
     c.fillStyle = colour
     c.fill()
-    if (v.lock > 0) {
+    if (v.trackingShot) {
+      for (let q = 0; q < 4; q++) {
+        c.beginPath()
+        c.arc(x, y, 54 * s, (q * Math.PI) / 2 + 0.36, ((q + 1) * Math.PI) / 2 - 0.36)
+        line(MINT, 2)
+      }
+      text('TRACK', x, y - 64 * s, MINT, F.label)
+    } else if (v.lock > 0) {
       c.beginPath()
       c.arc(x, y, 54 * s, -Math.PI / 2, -Math.PI / 2 + TAU * clamp(v.lock))
       line(locked ? AMBER : BLUE, 2.6)
@@ -1741,6 +1782,7 @@ export function makeHud(host: HTMLElement): Hud {
     )
   let hintKey = ''
   let resultFrame = 0
+  let closeReplay: (() => void) | undefined
   /** Reuses the row that is closest to disappearing. */
   const oldest = <X extends { left: number }>(list: X[]) => list.reduce((a, b) => (b.left < a.left ? b : a))
 
@@ -1763,11 +1805,8 @@ export function makeHud(host: HTMLElement): Hud {
       loadScreen.hidden = next !== 'loading'
       if (next === 'loading') {
         const img = cityPicture(
-          settings.mode === 'campaign'
-            ? operationFor(settings.operation).city.id
-            : settings.mode === 'free' && settings.craft === 'drone'
-              ? settings.city
-              : undefined,
+          ticketFor(settings)?.city.id ??
+            (settings.mode === 'free' && settings.craft === 'drone' ? settings.city : undefined),
         )
         loadScreen.classList.toggle('mr-loading', !!img)
         loadScreen.style.backgroundImage = img
@@ -1819,7 +1858,9 @@ export function makeHud(host: HTMLElement): Hud {
       guard()
       // Only the keys for the aircraft in the air
       const modern =
-        settings.mode === 'campaign' || (settings.mode === 'free' && settings.city && settings.city !== 'amara')
+        settings.mode === 'campaign' ||
+        settings.mode === 'dispatch' ||
+        (settings.mode === 'free' && settings.city && settings.city !== 'amara')
       const group =
         screen === 'jet'
           ? settings.mode === 'free'
@@ -1829,7 +1870,15 @@ export function makeHud(host: HTMLElement): Hud {
             ? 'Meridian'
             : 'Drone'
       pauseControls.replaceChildren(
-        ...groups.filter((g) => g.group === 'Both' || g.group.startsWith(group)).map(controlGroup),
+        ...groups
+          .filter(
+            (g) =>
+              g.group === 'Both' ||
+              g.group.startsWith(group) ||
+              (group === 'Meridian' &&
+                (g.group.startsWith('Relief') || (settings.mode === 'free' && g.group.startsWith('Explore')))),
+          )
+          .map(controlGroup),
       )
       resumeButton.focus({ preventScroll: true })
     },
@@ -1837,6 +1886,8 @@ export function makeHud(host: HTMLElement): Hud {
       hangar.best(list)
     },
     result(data) {
+      closeReplay?.()
+      closeReplay = undefined
       cancelAnimationFrame(resultFrame)
       resultScreen.hidden = !data
       if (!data) return
@@ -1938,6 +1989,7 @@ export function makeHud(host: HTMLElement): Hud {
           first,
         ),
       )
+      if (data.replay?.frames.length) closeReplay = replayPanel(resultBox, data.replay, press)
       first.focus({ preventScroll: true })
       const began = performance.now()
       const count = (now: number) => {
@@ -2073,6 +2125,8 @@ export function makeHud(host: HTMLElement): Hud {
       hintBar.replaceChildren(...list.map(([k, t]) => h('span', '', keycaps(k), t)))
     },
     dispose() {
+      closeReplay?.()
+      hangar.dispose()
       keys.abort()
       watcher.disconnect()
       still.removeEventListener('change', wakeArt)

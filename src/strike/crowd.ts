@@ -1,6 +1,6 @@
 /** Instanced, GPU-animated people. One draw call per person model and detail level. */
 import * as T from 'three'
-import { makeView } from './city/view'
+import { makeView, type Visible } from './city/view'
 
 export type ClipName = 'walk' | 'run' | 'idle' | 'talk' | 'phone' | 'crouch' | 'limp' | 'fallBack' | 'fallFront'
 type Clip = { from: number; steps: number; seconds: number; metres: number; heading: number }
@@ -231,17 +231,26 @@ export function makeCrowd(pack: Pack, data: ArrayBuffer, atlases: T.Texture[], c
   }
 
   /** Copy the living scene into the instance buffers. `near` is the detailed-model radius. */
-  function update(actors: Actor[], eye: T.Vector3, near = 60, limit = 900) {
+  function update(
+    actors: Actor[],
+    eye: T.Vector3,
+    near = 60,
+    limit = 900,
+    escort?: Visible | null,
+    extras: Actor[] = [],
+  ) {
     for (const s of sets) for (const l of s.levels) l.geometry.instanceCount = 0
     view.aim(eye)
-    for (const a of actors) {
+    for (let n = 0; n < actors.length + extras.length; n++) {
+      const a = n < actors.length ? actors[n] : extras[n - actors.length]
       if (a.hidden) continue
       const d = Math.hypot(a.x - eye.x, a.y - eye.y, a.z - eye.z)
       // The margin keeps the long evening shadow of someone just outside the picture.
-      if (d > limit || !view.sees(a.x, a.y + 1, a.z, 14)) continue
+      const primary = d <= limit && view.sees(a.x, a.y + 1, a.z, 14)
+      if (!primary && !escort?.(a.x, a.y + 1, a.z, 4)) continue
       const { person, levels } = sets[a.model]
       // Leaving takes a little more distance than entering, so nobody flickers between the two models.
-      a.close = d < near * (a.close ? 1.06 : 0.97)
+      a.close = primary && d < near * (a.close ? 1.06 : 0.97)
       const level = levels[a.close ? 0 : 1]
       const i = level.geometry.instanceCount
       if (i >= capacity) continue

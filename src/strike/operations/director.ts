@@ -3,6 +3,7 @@ import * as T from 'three'
 import type { Craft, Target, RadioLine } from '../contract'
 import type { MetroCity } from '../metro/atlas'
 import type { Stage } from '../stage'
+import timings from '../assets/voice/timings.json'
 import { makeCinema } from './cinema'
 import { makeShots, runtime, type Kind, type Shot } from './shots'
 
@@ -13,6 +14,7 @@ export type Info = {
   intro: string
   ending: string
   callsign: string
+  series?: string
 }
 
 /** Presses in the first moments belong to whatever started the cutscene. */
@@ -30,6 +32,14 @@ export function pages(text: string): string[] {
     if (off < best) ((best = off), (cut = i))
   }
   return [said.slice(0, cut).join(' '), said.slice(cut).join(' ')]
+}
+
+/** The initial title card is silent. Leave time for the radio gate and the last syllable. */
+export function spokenRuntime(kind: Kind, text: string, firstShare: number, id?: string) {
+  const duration = id ? (timings as Record<string, number>)[id] / 1000 : 0
+  const first = kind === 'intro' ? firstShare : 0
+  const airTime = duration ? (duration + 0.78) / Math.max(0.3, 1 - first) : 0
+  return Math.max(runtime(kind, text), airTime)
 }
 
 export function makeDirector(stage: Stage<MetroCity>, info: Info) {
@@ -96,8 +106,10 @@ export function makeDirector(stage: Stage<MetroCity>, info: Info) {
       seed: info.seed,
       kind,
     })
-    const total = runtime(kind, said)
-    const scale = total / shots.reduce((sum, s) => sum + s.seconds, 0)
+    if (voice) stage.tools.sound.prepare?.(voice)
+    const length = shots.reduce((sum, s) => sum + s.seconds, 0)
+    const total = spokenRuntime(kind, said, shots[0].seconds / length, voice?.id)
+    const scale = total / length
     for (const s of shots) s.seconds *= scale
     let warden: Craft | null = null
     if (shots.some((s) => s.craft)) {
@@ -112,7 +124,8 @@ export function makeDirector(stage: Stage<MetroCity>, info: Info) {
       shots,
       total,
       time: 0,
-      speaker: voice?.who ?? (kind === 'intro' || kind === 'turn' ? info.callsign : 'Meridian'),
+      speaker:
+        voice?.who ?? (kind === 'intro' || kind === 'turn' ? info.callsign : (info.series ?? 'Meridian')),
       voice,
       text: kind === 'intro' ? pages(said) : said ? [said] : [],
       before: {
@@ -145,13 +158,13 @@ export function makeDirector(stage: Stage<MetroCity>, info: Info) {
     cinema.card(
       opening && p.time > 0.3
         ? {
-            eyebrow: `Meridian · ${number}`,
+            eyebrow: `${info.series ?? 'Meridian'} · ${number}`,
             title: info.title,
             meta: city ? `${city.name} · ${city.region}` : info.callsign,
           }
         : closing
           ? {
-              eyebrow: `Meridian · ${number}`,
+              eyebrow: `${info.series ?? 'Meridian'} · ${number}`,
               title: p.kind === 'win' ? 'Operation complete' : 'Operation lost',
               meta: info.title,
             }
@@ -164,7 +177,9 @@ export function makeDirector(stage: Stage<MetroCity>, info: Info) {
       p.voice = undefined
     }
     const from = p.kind === 'intro' ? first : 0.3
-    const page = Math.floor(((p.time - from) / (p.total - from)) * p.text.length)
+    const progress = (p.time - from) / (p.total - from)
+    const page =
+      p.text.length === 2 && progress > p.text[0].length / (p.text[0].length + p.text[1].length) ? 1 : 0
     cinema.caption(p.speaker, p.text[Math.max(0, Math.min(p.text.length - 1, page))])
   }
 

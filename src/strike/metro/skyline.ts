@@ -18,6 +18,7 @@ import {
 } from './facades'
 import { landmarks } from './landmarks'
 import {
+  bareRoofs,
   Mesher,
   oval,
   rect,
@@ -670,6 +671,7 @@ export function makeSkyline(
   const root = new T.Group()
   root.name = `${plan.spec.name} skyline`
   root.add(rubble.root)
+  bareRoofs()
 
   const bodies: Body[] = []
   // Each tile takes the light program while a metre of it covers only a few pixels, judged as it is drawn.
@@ -749,27 +751,31 @@ export function makeSkyline(
 
   // ---- every lot, gathered into tiles
   const tiles = Array.from({ length: TILES * TILES }, () => ({
-    m: new Mesher(),
-    d: new Mesher(),
-    r: new Mesher(),
+    lots: [] as number[],
     detail: null as T.Mesh | null,
     /** indices that are roof plant; the rest is only drawn close up */
     roofs: 0,
     box: new T.Box3(),
   }))
   const tileOf = (v: number) => clamp(Math.floor((v / extent + 0.5) * TILES), 0, TILES - 1)
+  plan.lots.forEach((lot, i) => tiles[tileOf(lot.z) * TILES + tileOf(lot.x)].lots.push(i))
   const at = new T.Vector3()
-  plan.lots.forEach((lot, i) => {
-    const id = i + 1,
-      tile = tiles[tileOf(lot.z) * TILES + tileOf(lot.x)],
+  const decks = [...DECKS, ...(LOCAL[city] ?? []), ...(LOCAL[city] ?? [])]
+  // One tile is built at a time, so the same room serves them all: architecture, trimmings and roof plant.
+  const walls = new Mesher(),
+    trim = new Mesher(),
+    plant = new Mesher()
+  const build = (i: number, tile: (typeof tiles)[number]) => {
+    const lot = plan.lots[i],
+      id = i + 1,
       rnd = random(lot.seed * 31 + i),
       lift = theme.stilts && lot.style === 'home' ? 1.8 : 0,
       wallHex = pick(theme.walls, rnd)
     const job: Job = {
-      m: tile.m.frame(lot.x, lot.y + lift, lot.z, lot.heading, id),
-      d: tile.d.frame(lot.x, lot.y + lift, lot.z, lot.heading, id),
-      r: tile.r.frame(lot.x, lot.y + lift, lot.z, lot.heading, id),
-      deck: tint(pick([...DECKS, ...(LOCAL[city] ?? []), ...(LOCAL[city] ?? [])], rnd), 0.86 + rnd() * 0.26),
+      m: walls.frame(lot.x, lot.y + lift, lot.z, lot.heading, id),
+      d: trim.frame(lot.x, lot.y + lift, lot.z, lot.heading, id),
+      r: plant.frame(lot.x, lot.y + lift, lot.z, lot.heading, id),
+      deck: tint(pick(decks, rnd), 0.86 + rnd() * 0.26),
       city,
       theme,
       rnd,
@@ -814,13 +820,17 @@ export function makeSkyline(
     const r = Math.hypot(lot.w, lot.d) / 2
     tile.box.expandByPoint(at.set(lot.x - r, lot.y, lot.z - r))
     tile.box.expandByPoint(at.set(lot.x + r, lot.y + body.h, lot.z + r))
-  })
+  }
   tiles.forEach((tile, i) => {
-    if (!tile.m.vertices) return
-    mesh(tile.m, `tile ${i}`, true)
-    tile.roofs = tile.r.indices
-    tile.r.append(tile.d)
-    if (tile.r.vertices) tile.detail = mesh(tile.r, `tile ${i} detail`, false)
+    walls.reset()
+    trim.reset()
+    plant.reset()
+    for (const k of tile.lots) build(k, tile)
+    if (!walls.vertices) return
+    mesh(walls, `tile ${i}`, true)
+    tile.roofs = plant.indices
+    plant.append(trim)
+    if (plant.vertices) tile.detail = mesh(plant, `tile ${i} detail`, false)
   })
 
   // ---- a grid to find buildings by place
