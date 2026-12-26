@@ -1,0 +1,133 @@
+/* Scoped to .strike-cinema. Inter and IBM Plex Mono are declared by hud.css. */
+.strike-cinema {
+  --ivory: #f4efe4;
+  --amber: #e9bd74;
+  --bar: clamp(26px, 7.5vh, 92px);
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  color: var(--ivory);
+  font-family: Inter, system-ui, sans-serif;
+}
+.strike-cinema[hidden] {
+  display: none;
+}
+.strike-cinema p,
+.strike-cinema h2 {
+  margin: 0;
+}
+.strike-cinema .sc-veil {
+  position: absolute;
+  inset: 0;
+  background: #05070a;
+}
+.strike-cinema .sc-shade {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(to top, rgba(5, 7, 10, 0.68), transparent 38%),
+    radial-gradient(120% 90% at 50% 45%, transparent 62%, rgba(5, 7, 10, 0.34));
+}
+.strike-cinema[data-kind='loss'] .sc-shade {
+  background-color: rgba(10, 16, 24, 0.3);
+}
+.strike-cinema .sc-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: var(--bar);
+  background: #05070a;
+}
+.strike-cinema .sc-top {
+  top: 0;
+}
+.strike-cinema .sc-bottom {
+  bottom: 0;
+}
+.strike-cinema .sc-card,
+.strike-cinema .sc-caption {
+  position: absolute;
+  left: clamp(20px, 6vw, 120px);
+  bottom: calc(var(--bar) + clamp(18px, 4.5vh, 60px));
+  opacity: 0;
+  transform: translateY(8px);
+  transition:
+    opacity 0.55s ease,
+    transform 0.55s ease;
+  text-shadow: 0 1px 14px rgba(0, 0, 0, 0.6);
+}
+.strike-cinema[data-kind='win'] .sc-card,
+.strike-cinema[data-kind='loss'] .sc-card {
+  top: calc(var(--bar) + clamp(18px, 4.5vh, 60px));
+  bottom: auto;
+}
+.strike-cinema .on {
+  opacity: 1;
+  transform: none;
+}
+.strike-cinema .sc-eyebrow,
+.strike-cinema .sc-meta,
+.strike-cinema .sc-who,
+.strike-cinema .sc-skip {
+  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  font-size: clamp(10px, 1.45vh, 13px);
+}
+.strike-cinema .sc-eyebrow,
+.strike-cinema .sc-who {
+  color: var(--amber);
+}
+.strike-cinema .sc-title {
+  margin: 0.2em 0 0.25em;
+  max-width: 18ch;
+  font-size: clamp(30px, 6.4vh, 68px);
+  font-weight: 300;
+  letter-spacing: -0.02em;
+  line-height: 1.04;
+}
+.strike-cinema .sc-meta {
+  opacity: 0.74;
+}
+.strike-cinema .sc-caption {
+  max-width: min(36em, 78vw);
+  font-size: clamp(15px, 2.35vh, 23px);
+}
+.strike-cinema .sc-who {
+  display: block;
+  margin-bottom: 0.6em;
+}
+.strike-cinema .sc-words {
+  line-height: 1.5;
+  text-wrap: balance;
+}
+.strike-cinema .sc-skip {
+  position: absolute;
+  right: clamp(20px, 6vw, 120px);
+  bottom: calc(var(--bar) / 2 - 0.6em);
+  opacity: 0.62;
+}
+.strike-cinema .sc-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: var(--bar);
+  height: 1px;
+  background: rgba(244, 239, 228, 0.14);
+}
+.strike-cinema .sc-done {
+  display: block;
+  height: 100%;
+  background: var(--amber);
+  transform-origin: left;
+}
+@media (prefers-reduced-motion: reduce) {
+  .strike-cinema .sc-card,
+  .strike-cinema .sc-caption {
+    transform: none;
+    transition: opacity 0.2s linear;
+  }
+}

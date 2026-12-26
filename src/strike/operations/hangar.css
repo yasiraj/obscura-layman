@@ -1,0 +1,977 @@
+/* Shared geometry for the menu. The chapter strip is a horizontal scroll area with fixed stops. */
+.strike-hud .mr-home {
+  --sand: #ffbe72;
+  --fg: #f6f5ef;
+  --fade: #bbbec1;
+  --edge: clamp(26px, 5.6vw, 160px);
+  --header: clamp(68px, 9vh, 104px);
+  --blue: var(--sand);
+  position: absolute;
+  isolation: isolate;
+  overflow: hidden;
+  background: #070b0d;
+  color: var(--fg);
+  font-size: clamp(14px, min(1.08vw, 1.85vh), 21px);
+  line-height: 1.35;
+}
+.mr-home .mr-backdrop,
+.mr-home .mr-photo,
+.mr-home .mr-backdrop:after,
+.mr-home .mr-chapter:before,
+.mr-home .mr-panorama:before,
+.mr-home .mr-preview:before {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  content: '';
+  z-index: -1;
+}
+.mr-home .mr-photo {
+  object-fit: cover;
+  z-index: -2;
+}
+.mr-home .mr-backdrop {
+  height: 86%;
+  overflow: hidden;
+}
+.mr-home .mr-backdrop .mr-photo {
+  object-position: 68% 46%;
+  animation: mr-taxi 22s ease-in-out alternate infinite;
+}
+@keyframes mr-taxi {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(1.035) translate(-0.3%, 0.35%);
+  }
+}
+.mr-home .mr-backdrop:after {
+  background:
+    linear-gradient(180deg, rgba(5, 10, 13, 0.74), transparent 24%, transparent 58%, #070b0d 100%),
+    linear-gradient(90deg, rgba(6, 11, 15, 0.65) 0%, rgba(6, 11, 15, 0.35) 34%, transparent 62%);
+}
+.mr-home:not([data-page='campaign']) .mr-backdrop {
+  height: 100%;
+}
+.mr-home:not([data-page='campaign']) .mr-backdrop:after {
+  background: linear-gradient(170deg, rgba(5, 12, 16, 0.76), rgba(5, 9, 13, 0.96) 85%);
+}
+.mr-home .mr-top,
+.mr-home .mr-nav,
+.mr-home .mr-tools,
+.mr-home .mr-brand,
+.mr-home .mr-tab,
+.mr-home .mr-actions,
+.mr-home .mr-flight,
+.mr-home .mr-rail-header,
+.mr-home .mr-page-line,
+.mr-home .mr-overline,
+.mr-home .mr-brief-meta,
+.mr-home .mr-statrow,
+.mr-home .mr-statrow span {
+  display: flex;
+  align-items: center;
+}
+.mr-home .mr-top {
+  justify-content: space-between;
+  flex: 0 0 var(--header);
+  padding: 0 var(--edge);
+  gap: 1.2em;
+  position: relative;
+}
+.mr-home .mr-top:after {
+  position: absolute;
+  content: '';
+  height: 1px;
+  bottom: 0;
+  left: var(--edge);
+  right: var(--edge);
+  background: #ffffff26;
+}
+.mr-home .mr-brand {
+  gap: 1em;
+  flex: none;
+}
+.mr-home .mr-brand .logo {
+  width: 5.6em;
+  height: auto;
+  fill: currentColor;
+}
+.mr-home .mr-brand-rule,
+.mr-home .mr-flight-rule {
+  height: 1.45em;
+  width: 1px;
+  background: #ffffff47;
+}
+.mr-home .mr-brand-title {
+  text-transform: uppercase;
+  font-weight: 850;
+  font-size: 1.28em;
+  letter-spacing: 0.055em;
+  font-style: italic;
+}
+.mr-home .mr-nav {
+  align-self: stretch;
+  gap: clamp(18px, 2.2vw, 50px);
+  white-space: nowrap;
+}
+.mr-home .mr-tab {
+  padding: 0 0.12em;
+  align-self: stretch;
+  position: relative;
+  color: #d9dbdb;
+  font-size: 0.93em;
+  font-weight: 590;
+  letter-spacing: -0.01em;
+}
+.mr-home .mr-tab[aria-current],
+.mr-home .mr-tab:hover {
+  color: white;
+}
+.mr-home .mr-tab:after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  height: 3px;
+  left: 0;
+  right: 0;
+  background: var(--sand);
+  transform: scaleX(0);
+  transition: transform 0.22s;
+}
+.mr-home .mr-tab:hover:after {
+  transform: scaleX(0.52);
+}
+.mr-home .mr-tab[aria-current]:after {
+  transform: scaleX(1);
+}
+.mr-home .mr-tools {
+  gap: 0.72em;
+}
+.mr-home .mr-tools .btn {
+  background: transparent;
+  border: none;
+  font-size: 0.84em;
+  gap: 0.6em;
+  padding: 0 0.3em;
+  color: #e5e6e5;
+}
+.mr-home .mr-tools .btn:hover {
+  color: var(--sand);
+}
+.mr-home .mr-tools button span {
+  position: absolute;
+  overflow: hidden;
+  height: 1px;
+  width: 1px;
+  clip-path: inset(50%);
+}
+.mr-home .mr-tools .icon {
+  width: 1.35em;
+  height: 1.35em;
+}
+.mr-home .mr-content {
+  flex: auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0 var(--edge) clamp(23px, 4.6vh, 68px);
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #ffffff40 transparent;
+}
+.mr-home .mr-hero {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  justify-content: center;
+  padding: min(4vh, 3em) 0 min(2.4vh, 1.8em);
+}
+.mr-home .mr-overline,
+.mr-home .mr-brief-meta,
+.mr-home .mr-label {
+  font: 500 0.82em/1.3 var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+}
+.mr-home .mr-overline,
+.mr-home .mr-brief-meta {
+  gap: 1.2em;
+  color: var(--sand);
+}
+.mr-home .mr-stripe {
+  display: inline-block;
+  width: 0.36em;
+  height: 1.12em;
+  background: var(--sand);
+  transform: skewX(-22deg);
+  box-shadow:
+    0.55em 0 var(--sand),
+    1.1em 0 var(--sand);
+  margin: 0 1.1em 0 0.24em;
+}
+.mr-home .mr-display {
+  font-size: clamp(68px, min(8.35vw, 13.7vh), 196px);
+  line-height: 0.98;
+  letter-spacing: -0.042em;
+  text-transform: uppercase;
+  font-weight: 880;
+  margin: 0.12em 0 0.28em -0.04em;
+  transform-origin: left;
+  transform: scaleX(0.88);
+}
+.mr-home .mr-flight {
+  gap: 0.9em;
+  line-height: 1.08;
+}
+.mr-home .mr-flight .mr-number {
+  font-size: 1.02em;
+}
+.mr-home .mr-number,
+.mr-home .mr-rating {
+  font: 500 0.92em var(--mono);
+  color: var(--sand);
+}
+.mr-home .mr-mission-name {
+  font-size: 1.47em;
+  letter-spacing: -0.045em;
+  font-weight: 680;
+}
+.mr-home .mr-flight-rule {
+  height: 1.1em;
+}
+.mr-home .mr-type {
+  font-size: 0.93em;
+  letter-spacing: 0.01em;
+  color: #dddeda;
+}
+.mr-home .mr-text {
+  color: #d8dcdd;
+  line-height: 1.58;
+  font-size: 1em;
+  max-width: 48em;
+  text-wrap: pretty;
+}
+.mr-home .mr-hero .mr-text {
+  margin: 0.88em 0 1.67em;
+  max-width: min(30em, 42vw);
+  text-shadow: 0 1px 5px #060c0f7a;
+}
+.mr-home .mr-actions {
+  gap: 0.72em;
+}
+.mr-home .mr-start.btn.primary,
+.mr-home .mr-secondary,
+.mr-home .mr-back,
+.mr-home .mr-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.7em;
+  min-height: 3.28em;
+  padding: 0.72em 1.5em;
+  background: #10171ab0;
+  color: #fff;
+  font-weight: 630;
+  font-size: 0.96em;
+  border: 1px solid #ffffff50;
+  border-radius: 3px;
+  white-space: nowrap;
+  transition:
+    color 0.16s,
+    background-color 0.16s,
+    border-color 0.16s;
+}
+.mr-home .mr-start.btn.primary {
+  color: #16120f;
+  background: var(--sand);
+  border-color: transparent;
+}
+.mr-home .mr-start.btn.primary .icon {
+  fill: currentColor;
+  stroke: currentColor;
+  width: 1.06em;
+  height: 1.06em;
+}
+.mr-home .mr-start.btn.primary:hover {
+  background: #ffd29b;
+}
+.mr-home .mr-start.btn.primary:focus-visible:not(:hover) {
+  outline-color: #ffe2b7;
+}
+.mr-home .mr-secondary:hover,
+.mr-home .mr-arrow:enabled:hover {
+  background: #ffffff21;
+  border-color: #ffffffa6;
+}
+.mr-home .mr-back {
+  min-height: 0;
+  background: none;
+  border: 0;
+  padding: 0.3em 0.1em;
+  gap: 0.9em;
+}
+.mr-home .mr-back:hover {
+  color: var(--sand);
+}
+.mr-home .mr-chapters {
+  flex: none;
+  min-width: 0;
+  margin: 0 -0.27em;
+}
+.mr-home .mr-rail-header,
+.mr-home .mr-page-line {
+  gap: 0.7em;
+  margin: 0 0.27em 0.85em;
+}
+.mr-home .mr-rail-header .mr-label {
+  font-family: inherit;
+  letter-spacing: 0.14em;
+  font-weight: 690;
+  font-size: 0.9em;
+}
+.mr-home .mr-line {
+  height: 1px;
+  background: #ffffff30;
+  flex: 1;
+  margin: 0 0.6em;
+}
+.mr-home .mr-counter {
+  font: 0.82em var(--mono);
+  color: #c1c7c9;
+  margin-right: 0.9em;
+}
+.mr-home .mr-counter span {
+  color: var(--sand);
+}
+.mr-home .mr-arrow {
+  display: inline-flex;
+  cursor: pointer;
+  padding: 0;
+  border-color: #ffffff52;
+  background: #10141780;
+  color: var(--fg);
+  min-height: 0;
+  width: 2.2em;
+  height: 2.12em;
+}
+.mr-home .mr-arrow:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+.mr-home .mr-chevron {
+  display: block;
+  font-size: 0.9em;
+  width: 0.55em;
+  height: 0.55em;
+  border: solid currentColor;
+  border-width: 0.122em 0.122em 0 0;
+  transform: translateX(0.1em) rotate(-135deg);
+}
+.mr-home .mr-chevron.forward {
+  transform: translateX(-0.1em) rotate(45deg);
+}
+.mr-home .mr-rail {
+  --gap: clamp(10px, 1vw, 26px);
+  --count: 5;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: calc((100% + var(--gap)) / var(--count) - var(--gap));
+  gap: var(--gap);
+  overflow: auto hidden;
+  position: relative;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  scroll-padding-inline: 0.27em;
+  padding: 0.27em;
+}
+.mr-home .mr-rail::-webkit-scrollbar,
+.mr-home .mr-nav::-webkit-scrollbar {
+  display: none;
+}
+.mr-home .mr-chapter,
+.mr-home .mr-panorama,
+.mr-home .mr-preview {
+  isolation: isolate;
+  position: relative;
+  overflow: hidden;
+  text-align: left;
+  background: #0e171b;
+  border: 0;
+  border-radius: 3px;
+}
+.mr-home .mr-chapter {
+  padding: 0;
+  height: clamp(90px, min(10.5vw, 16.8vh), 254px);
+  scroll-snap-align: start;
+}
+.mr-home .mr-chapter:before {
+  background: linear-gradient(180deg, #090f1547, transparent 34%, #05090edd 99%);
+}
+.mr-home .mr-chapter:after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  box-shadow: inset 0 0 0 1px #ffffff26;
+  border-radius: inherit;
+  transition: box-shadow 0.2s;
+}
+.mr-home .mr-chapter:hover:after {
+  box-shadow: inset 0 0 0 1px #f9f3e4c4;
+}
+.mr-home .mr-chapter[aria-current]:after {
+  box-shadow: inset 0 0 0 2px var(--sand);
+}
+.mr-home .mr-chapter .mr-photo {
+  filter: brightness(0.8) saturate(0.72);
+  transition:
+    filter 0.28s,
+    transform 0.46s;
+}
+.mr-home .mr-chapter:hover .mr-photo,
+.mr-home .mr-chapter[aria-current] .mr-photo {
+  filter: brightness(0.98) saturate(0.92);
+}
+.mr-home .mr-chapter:hover .mr-photo {
+  transform: scale(1.055);
+}
+.mr-home .mr-place-number {
+  position: absolute;
+  top: 0.9em;
+  left: 1.1em;
+  font: 500 0.84em var(--mono);
+  text-shadow: 0 1px 3px black;
+}
+.mr-home .mr-chapter[aria-current] .mr-place-number {
+  color: var(--sand);
+  background: #141719e8;
+  padding: 0.19em 0.53em;
+  top: 0;
+  left: 0;
+  border: 2px solid var(--sand);
+}
+.mr-home .mr-card-text {
+  position: absolute;
+  bottom: 1.02em;
+  left: 1.13em;
+  right: 1.13em;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.42em;
+}
+.mr-home .mr-place {
+  font-weight: 660;
+  letter-spacing: -0.028em;
+  font-size: 1.1em;
+  text-shadow: 0 1px 6px #000;
+}
+.mr-home .mr-ticks {
+  display: flex;
+  gap: 3px;
+  transform: skewX(-18deg);
+}
+.mr-home .mr-ticks span {
+  width: 0.26em;
+  height: 0.6em;
+  background: #ffffff68;
+}
+.mr-home .mr-ticks .filled {
+  background: var(--sand);
+}
+.mr-home .mr-page {
+  width: min(100%, 82em);
+  margin: auto;
+  padding: clamp(14px, 4.7vh, 60px) 0.25em 1em;
+}
+.mr-home .mr-page-line {
+  margin: 0 0 1.35em;
+}
+.mr-home .mr-heading {
+  font-size: clamp(32px, 3.9vw, 81px);
+  font-weight: 770;
+  letter-spacing: -0.055em;
+  line-height: 1.07;
+}
+.mr-home .mr-page > .mr-heading {
+  margin-bottom: 0.62em;
+}
+.mr-home .mr-subhead {
+  font-size: 2.1em;
+  letter-spacing: -0.05em;
+  font-weight: 720;
+  line-height: 1.1;
+}
+.mr-home .mr-two {
+  display: grid;
+  grid-template-columns: 1.14fr 1fr;
+  align-items: center;
+  gap: clamp(25px, 4.2vw, 88px);
+}
+.mr-home .mr-choices,
+.mr-home .mr-dispatch,
+.mr-home .mr-picks,
+.mr-home .mr-field,
+.mr-home .mr-orders,
+.mr-home .mr-op-text {
+  display: flex;
+  flex-direction: column;
+}
+.mr-home .mr-choices {
+  gap: 1.3em;
+}
+.mr-home .mr-dispatch,
+.mr-home .mr-page > .control-list {
+  gap: 1.15em;
+  background: rgba(13, 19, 23, 0.87);
+  border: 1px solid #ffffff26;
+  border-radius: 4px;
+  padding: clamp(19px, min(2.45vw, 3.6vh), 54px);
+}
+.mr-home .mr-dispatch .mr-text {
+  font-size: 0.98em;
+}
+.mr-home .mr-dispatch .mr-start {
+  margin-top: 0.3em;
+}
+.mr-home .mr-preview,
+.mr-home .mr-panorama {
+  height: clamp(190px, 29vh, 30em);
+  display: flex;
+  flex-direction: column;
+  justify-content: end;
+}
+.mr-home .mr-preview {
+  height: clamp(280px, 43vh, 32em);
+}
+.mr-home .mr-panorama:before,
+.mr-home .mr-preview:before {
+  background: linear-gradient(180deg, #10141a11 8%, #0c1219d4 92%);
+}
+.mr-home .mr-chapter-data {
+  padding: 1.55em;
+  position: relative;
+}
+.mr-home .mr-chapter-data .mr-heading,
+.mr-home .mr-chapter-data .mr-subhead {
+  margin: 0.15em 0;
+}
+.mr-home .mr-chapter-data .mr-text {
+  color: #f3f3f0;
+  font-size: 0.94em;
+}
+.mr-home .mr-picks {
+  gap: 0.56em;
+}
+.mr-home .mr-choices > .mr-picks:first-child {
+  margin-top: auto;
+}
+.mr-home .mr-mission {
+  display: flex;
+  align-items: center;
+  gap: 1.15em;
+  padding: 1.02em 1.2em;
+  text-align: left;
+  background: #10181cbe;
+  color: var(--fg);
+  border: 1px solid #ffffff30;
+  border-radius: 3px;
+  transition:
+    background 0.15s,
+    border-color 0.15s;
+}
+.mr-home .mr-mission:hover {
+  background: #252e33;
+}
+.mr-home .mr-mission[aria-pressed='true'] {
+  border-color: var(--sand);
+  background: #27231fe6;
+}
+.mr-home .mr-op-text {
+  gap: 0.18em;
+  font-size: 1.09em;
+  font-weight: 640;
+  flex: 1;
+  letter-spacing: -0.02em;
+}
+.mr-home .mr-sm {
+  color: #b8c2c9;
+  font-size: 0.79em;
+  font-weight: 450;
+  letter-spacing: 0;
+}
+.mr-home .mr-statrow {
+  gap: 1.3em;
+  flex-wrap: wrap;
+  font: 0.84em var(--mono);
+  color: #eee;
+}
+.mr-home .mr-statrow span {
+  gap: 0.6em;
+}
+.mr-home .mr-statrow span + span {
+  border-left: 1px solid #ffffff40;
+  padding-left: 1.3em;
+}
+.mr-home .mr-statrow .icon {
+  color: var(--sand);
+}
+.mr-home .mr-orders {
+  gap: 0.48em;
+  border-block: 1px solid #ffffff20;
+  padding: 1.3em 0;
+}
+.mr-home .mr-rules {
+  list-style: disc inside;
+  font-size: 0.91em;
+  color: #d6dcde;
+  line-height: 1.6;
+}
+.mr-home .mr-rules li::marker {
+  color: var(--sand);
+}
+.mr-home .mr-field {
+  gap: 0.68em;
+}
+.mr-home .mr-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.mr-home .mr-option,
+.mr-home .mr-select {
+  flex: 1;
+  border: 1px solid #ffffff30;
+  border-radius: 2px;
+  padding: 0.73em 0.7em;
+  color: #e5e5e1;
+  background: #192228;
+  font:
+    550 0.92em Inter,
+    sans-serif;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.mr-home .mr-option:hover,
+.mr-home .mr-select:hover {
+  border-color: #ffffff7a;
+}
+.mr-home .mr-option[aria-pressed='true'] {
+  color: var(--sand);
+  background: #312922;
+  border-color: var(--sand);
+}
+.mr-home .mr-select {
+  width: 100%;
+  font-size: 1em;
+}
+.mr-home .mr-page > .control-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2em 3em;
+  margin: 0;
+}
+.mr-home .mr-page > .control-list section {
+  margin: 0;
+  min-width: 0;
+}
+.mr-home .mr-page > .control-list h3 {
+  color: var(--sand);
+  margin-bottom: 0.74em;
+}
+.mr-home .mr-page > .control-list dl > div {
+  padding: 0.23em 0;
+  gap: 1.2em;
+  justify-content: space-between;
+}
+.mr-home .mr-page > .control-list dd {
+  text-align: right;
+}
+.mr-home .mr-page > .control-list kbd {
+  background: #252f35;
+}
+.mr-home .mixer {
+  gap: 1.15em;
+}
+.mr-home .mixer label {
+  grid-template-columns: 6.7em 1fr 2.2em;
+}
+.mr-home .mixer input {
+  width: 100%;
+}
+.mr-home :is(button, a, select, input):focus-visible {
+  outline: 2px solid #ffdbb1;
+  outline-offset: 3px;
+}
+.strike-hud .mr-loading {
+  background-size: cover;
+  background-position: center;
+  --blue: #ffbe72;
+  animation: mr-fade 0.4s ease-out;
+}
+.strike-hud .mr-loading .load-box {
+  background: #0a1015ee;
+  border-color: #ffffff30;
+  border-radius: 3px;
+}
+.strike-hud .mr-loading :is(.topbar, .status) {
+  background: #0a1015aa;
+  border-color: transparent;
+}
+@keyframes mr-fade {
+  from {
+    opacity: 0.3;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (max-width: 1199px) {
+  .strike-hud .mr-home {
+    --edge: 4.15vw;
+  }
+  .mr-home .mr-rail {
+    --count: 4;
+  }
+  .mr-home .mr-chapter {
+    height: clamp(96px, min(13vw, 18vh), 178px);
+  }
+  .mr-home .mr-tools {
+    gap: 0.24em;
+  }
+  .mr-home .mr-nav {
+    gap: 1.4em;
+  }
+  .mr-home .mr-card-text {
+    bottom: 0.77em;
+    left: 0.87em;
+    right: 0.87em;
+  }
+}
+@media (max-width: 995px) {
+  .mr-home .mr-tools a span {
+    position: absolute;
+    overflow: hidden;
+    height: 1px;
+    width: 1px;
+    clip-path: inset(50%);
+  }
+  .mr-home .mr-brand {
+    gap: 0.55em;
+  }
+  .mr-home .mr-nav {
+    gap: 1.1em;
+  }
+  .mr-home .mr-hero .mr-text {
+    max-width: 48vw;
+  }
+  .mr-home .mr-two {
+    grid-template-columns: 1fr 1fr;
+    gap: 1.3em;
+  }
+  .mr-home .mr-statrow {
+    gap: 0.68em;
+  }
+  .mr-home .mr-statrow span + span {
+    padding-left: 0.7em;
+  }
+  .mr-home .mr-page > .control-list {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 830px) {
+  .mr-home .mr-top {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 0;
+    flex-basis: 98px;
+    grid-template-rows: 54px 44px;
+  }
+  .mr-home .mr-nav {
+    grid-row: 2;
+    grid-column: span 2;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 1.7em;
+  }
+  .mr-home .mr-tools a span {
+    position: static;
+    clip-path: none;
+    width: auto;
+    height: auto;
+  }
+  .mr-home .mr-tools {
+    gap: 0.64em;
+  }
+  .mr-home .mr-rail {
+    --count: 3;
+  }
+  .mr-home .mr-chapter {
+    height: 15vw;
+  }
+  .mr-home .mr-two {
+    grid-template-columns: 1fr;
+  }
+  .mr-home .mr-hero .mr-text {
+    max-width: min(28em, 66vw);
+  }
+  .mr-home .mr-backdrop {
+    height: 78%;
+  }
+  .mr-home .mr-backdrop .mr-photo {
+    object-position: 71% 50%;
+  }
+  .mr-home .mr-backdrop:after {
+    background:
+      linear-gradient(180deg, #090e12ac, transparent 28%, #080d10a1 64%, #070b0d 100%),
+      linear-gradient(90deg, #060b0f85, transparent 69%);
+  }
+}
+@media (max-width: 570px) {
+  .strike-hud .mr-home {
+    --edge: 5vw;
+  }
+  .mr-home .mr-top {
+    grid-template-rows: 52px 42px;
+    flex-basis: 94px;
+  }
+  .mr-home .mr-tools {
+    gap: 0.4em;
+  }
+  .mr-home .mr-nav {
+    gap: 1.4em;
+  }
+  .mr-home .mr-tab {
+    font-size: 0.89em;
+  }
+  .mr-home .mr-content {
+    padding-bottom: 20px;
+  }
+  .mr-home .mr-hero {
+    padding-top: clamp(105px, 20vh, 230px);
+    padding-bottom: 2em;
+    justify-content: end;
+  }
+  .mr-home .mr-hero .mr-text {
+    max-width: 100%;
+    font-size: 0.98em;
+    margin-bottom: 1.45em;
+  }
+  .mr-home .mr-display {
+    font-size: 16.3vw;
+    margin: 0.13em 0 0.38em;
+  }
+  .mr-home .mr-flight {
+    gap: 0.58em;
+    flex-wrap: wrap;
+  }
+  .mr-home .mr-mission-name {
+    font-size: 1.3em;
+  }
+  .mr-home .mr-type {
+    font-size: 0.86em;
+  }
+  .mr-home .mr-start.btn.primary,
+  .mr-home .mr-secondary {
+    padding: 0.8em 1em;
+    font-size: 0.93em;
+    gap: 0.5em;
+  }
+  .mr-home .mr-actions {
+    width: 100%;
+    gap: 0.55em;
+    flex-wrap: wrap;
+  }
+  .mr-home .mr-actions button {
+    flex: 1;
+  }
+  .mr-home .mr-rail {
+    --count: 2.13;
+  }
+  .mr-home .mr-chapter {
+    height: clamp(87px, 25vw, 145px);
+  }
+  .mr-home .mr-ticks {
+    display: none;
+  }
+  .mr-home .mr-rail-header {
+    gap: 0.5em;
+  }
+  .mr-home .mr-counter {
+    font-size: 0.77em;
+    margin-right: 0.3em;
+  }
+  .mr-home .mr-line {
+    margin: 0 0.15em;
+  }
+  .mr-home .mr-backdrop {
+    height: clamp(312px, 54vh, 520px);
+  }
+  .mr-home .mr-backdrop .mr-photo {
+    object-position: 84% center;
+  }
+  .mr-home .mr-backdrop:after {
+    background: linear-gradient(180deg, #070b0dcc, transparent 32%, transparent 44%, #070b0d);
+  }
+  .mr-home .mr-choices {
+    gap: 0.97em;
+  }
+  .mr-home .mr-chapter-data {
+    padding: 1.12em;
+  }
+  .mr-home .mr-page > .control-list {
+    padding: 1em;
+    font-size: 0.89em;
+  }
+}
+@media (max-height: 710px) and (min-width: 831px) {
+  .strike-hud .mr-home {
+    --header: 59px;
+  }
+  .mr-home .mr-hero {
+    padding: 1.25em 0 1.3em;
+  }
+  .mr-home .mr-content {
+    padding-bottom: 1.35em;
+  }
+  .mr-home .mr-display {
+    font-size: min(8.1vw, 12.8vh);
+  }
+  .mr-home .mr-hero .mr-text {
+    margin: 0.75em 0 1em;
+  }
+  .mr-home .mr-page {
+    padding-top: 1.3em;
+  }
+  .mr-home .mr-page-line {
+    margin-bottom: 1em;
+  }
+  .mr-home .mr-dispatch {
+    gap: 0.96em;
+    padding: 1.4em;
+  }
+  .mr-home .mr-orders {
+    padding: 0.8em 0;
+  }
+  .mr-home .mr-mission {
+    padding: 0.85em 1.1em;
+  }
+  .mr-home .mr-panorama {
+    height: 26vh;
+  }
+  .mr-home .mr-chapter-data .mr-heading {
+    font-size: 2.6em;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mr-home *,
+  .mr-home *:after,
+  .mr-home *:before,
+  .strike-hud .mr-loading {
+    animation: none !important;
+    transition: none !important;
+  }
+}

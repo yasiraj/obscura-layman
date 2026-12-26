@@ -1,18 +1,24 @@
 /** Menus and flight overlays: DOM panels plus one 2D canvas. It only draws what it is given.
  * Screen positions are CSS pixels from the top left of the host. Angles are radians. */
 import './hud.css'
+import type { CityId } from './metro/atlas'
 import type { RadioLine, Side } from './contract'
 import { flag, icon, logo, type IconName } from './icons'
-import { order, stories, type StoryId } from './stories'
+import { stories, type StoryId } from './stories'
+import { cityPicture, makeHangar } from './operations/hangar'
+import { operationFor } from './operations/briefs'
+import { campaignBook } from './operations/logbook'
 import { angle, clamp, random } from './util'
 
 export interface Settings {
-  mode: 'mission' | 'free'
+  mode: 'mission' | 'free' | 'campaign'
+  operation?: string
+  city?: CityId | 'amara'
   /** Which operation mission mode plays */
   story: StoryId
   /** Which aircraft free play starts in */
   craft: 'drone' | 'jet'
-  /** Where the free play jet flies; the drone always has Port Amara */
+  /** Where the free play jet flies. Drone free play uses city. */
   map: 'korvane' | 'strait' | 'valley'
   weather: 'day' | 'dusk' | 'night' | 'storm'
   difficulty: 'easy' | 'normal' | 'hard'
@@ -178,6 +184,7 @@ export interface Result {
   rating: string
   score: number
   accuracy: number
+  defended?: number
   seconds: number
   rows: { label: string; points: number }[]
   civilianDead: number
@@ -383,7 +390,8 @@ function keep({ quality, difficulty, volume }: Settings) {
 export function makeHud(host: HTMLElement): Hud {
   const still = matchMedia('(prefers-reduced-motion: reduce)')
   const settings: Settings = {
-    mode: 'mission',
+    mode: 'campaign',
+    operation: campaignBook.data.focus,
     story: 'harbour',
     craft: 'drone',
     map: 'korvane',
@@ -415,36 +423,6 @@ export function makeHud(host: HTMLElement): Hud {
   const changed = () => {
     keep(settings)
     hud.on.settings?.(settings)
-  }
-  let radios = 0
-  type Option<V> = [value: V, text: string, detail?: string, icon?: IconName]
-  /** A group of real radio buttons. The look decides between plain rows and picture tiles. */
-  const choice = <V extends string>(
-    title: string,
-    options: Option<V>[],
-    get: () => V,
-    set: (v: V) => void,
-    look = 'rows',
-  ) => {
-    const name = `strike-${++radios}`
-    const row = h('div', 'options')
-    for (const [value, text, detail, picture] of options) {
-      const input = h('input')
-      input.type = 'radio'
-      input.name = name
-      input.value = value
-      input.checked = get() === value
-      input.onchange = () => {
-        set(value)
-        press()
-        changed()
-      }
-      const words = h('span', 'words', h('span', '', text), ...(detail ? [h('small', '', detail)] : []))
-      row.append(
-        h('label', `option ${value}`, input, ...(picture ? [h('i', 'tile', icon(picture))] : []), words),
-      )
-    }
-    return h('fieldset', `choice ${look}`, h('legend', '', title), row)
   }
   const sliders: (() => void)[] = []
   const mixer = () => {
@@ -532,244 +510,20 @@ export function makeHud(host: HTMLElement): Hud {
     )
   const panelTitle = (picture: IconName, text: string) => h('h2', 'panel-title', icon(picture), text)
   const block = (name: string, ...children: Child[]) => h('section', 'block', h('h3', '', name), ...children)
-  /** An icon tile beside a name and a line about it */
-  const entry = (picture: IconName, name: string, detail: string) =>
-    h(
-      'li',
-      'entry',
-      h('i', 'tile', icon(picture)),
-      h('span', 'words', h('b', '', name), h('small', '', detail)),
-    )
-
-  // Title
-  const startButton = button('Start mission', 'start', 'play', 'primary')
-  const startText = startButton.lastChild as HTMLElement
-  const planName = new Label('', 'b')
-  const planKind = new Label('', 'span')
-  const planPlace = new Label('', 'span')
-  const planCraft = new Label('', 'span')
-  const planWeather = new Label('', 'span')
-  const planIcons = { mission: icon('clipboard-list'), drone: icon('drone'), jet: icon('plane') }
-  const planTile = h('i', 'tile', ...Object.values(planIcons))
-  const WEATHER: Option<Settings['weather']>[] = [
-    ['day', 'Day'],
-    ['dusk', 'Dusk'],
-    ['night', 'Night'],
-    ['storm', 'Storm'],
-  ]
-  /** The right panel always says what Start will do. */
-  const showPlan = () => {
-    const story = settings.mode === 'mission' ? stories[settings.story] : null
-    const jet = settings.craft === 'jet'
-    const shown = story ? 'mission' : settings.craft
-    for (const [k, el] of Object.entries(planIcons)) el.style.display = k === shown ? '' : 'none'
-    planName.set(story ? story.name : 'Free play')
-    planKind.set(
-      !story
-        ? 'No mission to finish'
-        : story.flights.length > 1
-          ? 'Mission, two flights'
-          : 'Mission, one flight',
-    )
-    planPlace.set(story ? story.place : jet ? MAPS[settings.map] : PORT)
-    planCraft.set(story ? story.flights.map((f) => f.name).join(', then ') : jet ? 'Tern 21' : 'Warden 3')
-    planWeather.set(story ? story.weather : WEATHER.find(([v]) => v === settings.weather)![1])
-    startText.textContent = story ? 'Start mission' : 'Start free play'
-    mapChoice.hidden = !jet
-  }
-  /** After a choice: the panel, and the chart too when it stands still */
-  const replan = () => {
-    showPlan()
-    wakeArt()
-  }
-  const showStory = () => {
-    const story = stories[settings.story]
-    briefing.replaceChildren(
-      block('Situation', ...story.situation.map((t) => h('p', '', t))),
-      block('Before you fire', h('ol', 'orders', ...story.rules.map((t) => h('li', '', t)))),
-      block(
-        story.flights.length > 1 ? 'Flights' : 'Flight',
-        h(
-          'ol',
-          'entries',
-          ...story.flights.map((f) => entry(f.craft === 'jet' ? 'plane' : 'drone', f.name, f.text)),
-        ),
-      ),
-    )
-  }
-  const briefing = h('div', 'briefing')
-  const storyChoice = choice<StoryId>(
-    'Missions',
-    order.map((id) => [id, stories[id].name, stories[id].tagline]),
-    () => settings.story,
-    (v) => {
-      settings.story = v
-      showStory()
-      replan()
-    },
-    'stories',
-  )
-  const ratings = order.map((id) => {
-    const el = h('span', 'best')
-    el.hidden = true
-    storyChoice.querySelector(`.${id}`)!.append(el)
-    return [id, el] as const
-  })
-  const mapChoice = choice<Settings['map']>(
-    'Place',
-    (Object.keys(MAPS) as Settings['map'][]).map((id) => [id, MAPS[id]]),
-    () => settings.map,
-    (v) => {
-      settings.map = v
-      replan()
-    },
-    'segments',
-  )
-  const field = (name: string, value: Label) => h('div', '', h('dt', '', name), h('dd', '', value.el))
-  const setup = h(
-    'aside',
-    'setup',
-    panelTitle('sliders-horizontal', 'Setup'),
-    h(
-      'div',
-      'page',
-      h('div', 'plan', planTile, h('span', 'words', planName.el, planKind.el)),
-      h('dl', 'fields', field('Place', planPlace), field('Aircraft', planCraft), field('Weather', planWeather)),
-      choice<Settings['difficulty']>(
-        'Difficulty',
-        [
-          ['easy', 'Easy', 'Weaker enemies'],
-          ['normal', 'Normal', 'Balanced'],
-          ['hard', 'Hard', 'Stronger enemies'],
-        ],
-        () => settings.difficulty,
-        (v) => (settings.difficulty = v),
-      ),
-      choice<Settings['quality']>(
-        'Graphics',
-        [
-          ['low', 'Low', 'Smoothest'],
-          ['medium', 'Medium', 'Balanced'],
-          ['high', 'High', 'Sharpest'],
-        ],
-        () => settings.quality,
-        (v) => (settings.quality = v),
-      ),
-    ),
-    h('div', 'panel-foot', startButton),
-  )
+  const startButton = button('Launch mission', 'start', 'play', 'primary')
   const allControls = h('div', 'control-list')
-  const pages: { name: string; picture: IconName; mode?: Settings['mode']; el: HTMLElement }[] = [
-    {
-      name: 'Mission',
-      picture: 'clipboard-list',
-      mode: 'mission',
-      el: h('div', 'page', storyChoice, briefing),
-    },
-    {
-      name: 'Free play',
-      picture: 'gamepad-2',
-      mode: 'free',
-      el: h(
-        'div',
-        'page',
-        h(
-          'div',
-          'lead',
-          h('p', 'headline', 'Free play'),
-          h('p', '', 'Pick an aircraft and the weather, then fly.'),
-        ),
-        choice<Settings['craft']>(
-          'Aircraft',
-          [
-            ['drone', 'Warden 3', `Surveillance drone, ${PORT}`, 'drone'],
-            ['jet', 'Tern 21', 'Strike jet', 'plane'],
-          ],
-          () => settings.craft,
-          (v) => {
-            settings.craft = v
-            replan()
-          },
-          'cards',
-        ),
-        mapChoice,
-        choice<Settings['weather']>(
-          'Weather',
-          WEATHER,
-          () => settings.weather,
-          (v) => {
-            settings.weather = v
-            replan()
-          },
-          'weather',
-        ),
-      ),
-    },
-    {
-      name: 'Sound',
-      picture: 'volume-2',
-      el: h('div', 'page', h('div', 'lead', h('p', 'headline', 'Sound')), mixer()),
-    },
-    {
-      name: 'Controls',
-      picture: 'keyboard',
-      el: h('div', 'page', h('div', 'lead', h('p', 'headline', 'Controls')), allControls),
-    },
-  ]
-  const tabs = h('div', 'tabs')
-  tabs.setAttribute('role', 'tablist')
-  tabs.setAttribute('aria-label', 'Strike menu')
-  const side = h('div', 'side-panel', ...pages.map((p) => p.el))
-  const tabButtons = pages.map((p, i) => {
-    const b = h('button', '', icon(p.picture), h('span', '', p.name))
-    b.type = 'button'
-    b.id = `strike-tab-${i}`
-    if (p.mode) b.value = p.mode
-    b.setAttribute('role', 'tab')
-    p.el.id = `strike-page-${i}`
-    p.el.setAttribute('role', 'tabpanel')
-    p.el.setAttribute('aria-labelledby', b.id)
-    b.setAttribute('aria-controls', p.el.id)
-    b.onclick = () => {
-      press()
-      openTab(i)
-    }
-    tabs.append(b)
-    return b
+  const hangar = makeHangar({
+    settings,
+    maps: MAPS,
+    start: startButton,
+    workspace: workspace(),
+    fullscreen: wideScreen(),
+    controls: allControls,
+    mixer: mixer(),
+    changed,
+    press,
   })
-  const openTab = (at: number) => {
-    pages.forEach((p, i) => {
-      p.el.hidden = i !== at
-      tabButtons[i].setAttribute('aria-selected', String(i === at))
-      tabButtons[i].tabIndex = i === at ? 0 : -1
-    })
-    side.classList.toggle('wide', pages[at].name === 'Controls')
-    const { mode } = pages[at]
-    if (mode && mode !== settings.mode) {
-      settings.mode = mode
-      replan()
-      changed()
-    }
-  }
-  // Arrows only move the focus; Enter or Space opens. Passing over a tab must not change the mode.
-  tabs.onkeydown = (e) => {
-    const at = tabButtons.indexOf(document.activeElement as HTMLButtonElement)
-    const n = tabButtons.length
-    const to = { ArrowRight: (at + 1) % n, ArrowLeft: (at + n - 1) % n, Home: 0, End: n - 1 }[e.key]
-    if (at < 0 || to === undefined) return
-    e.preventDefault()
-    tabButtons[to].focus()
-  }
-  showStory()
-  showPlan()
-  openTab(0)
-  const title = h(
-    'section',
-    'screen title',
-    topbar('h1', tabs, h('div', 'actions', wideScreen(), workspace())),
-    h('main', 'work', side, setup),
-    statusBar(),
-  )
+  const title = hangar.title
 
   // Loading
   const loadTitle = new Label('load-title', 'p')
@@ -1813,7 +1567,8 @@ export function makeHud(host: HTMLElement): Hud {
   let lastArt = 0
   const paintArt = (now: number) => {
     frame = 0
-    if (backdrop !== 'chart' || (screen !== 'title' && screen !== 'loading') || !W) return
+    if (backdrop !== 'chart' || screen !== 'loading' || loadScreen.classList.contains('mr-loading') || !W)
+      return
     if (!still.matches) frame = requestAnimationFrame(paintArt)
     // Thirty frames a second is plenty behind a menu
     if (now - lastArt < 30 && art) return
@@ -2006,6 +1761,19 @@ export function makeHud(host: HTMLElement): Hud {
       root.dataset.screen = next
       title.hidden = next !== 'title'
       loadScreen.hidden = next !== 'loading'
+      if (next === 'loading') {
+        const img = cityPicture(
+          settings.mode === 'campaign'
+            ? operationFor(settings.operation).city.id
+            : settings.mode === 'free' && settings.craft === 'drone'
+              ? settings.city
+              : undefined,
+        )
+        loadScreen.classList.toggle('mr-loading', !!img)
+        loadScreen.style.backgroundImage = img
+          ? 'linear-gradient(to top, #080d10 3%, rgba(7,12,16,.52) 60%, rgba(7,12,16,.73)),url("' + img + '")'
+          : ''
+      }
       flight.hidden = next !== 'drone' && next !== 'jet'
       pauseScreen.hidden = resultScreen.hidden = true
       cancelAnimationFrame(resultFrame)
@@ -2014,6 +1782,7 @@ export function makeHud(host: HTMLElement): Hud {
       effects.hurt = effects.hit = 0
       c.clearRect(0, 0, W, H)
       if (next === 'title') {
+        hangar.refresh()
         guard()
         startButton.focus({ preventScroll: true })
       }
@@ -2047,15 +1816,23 @@ export function makeHud(host: HTMLElement): Hud {
       if (!on) return
       guard()
       // Only the keys for the aircraft in the air
-      const other = screen === 'jet' ? /^drone/i : /^jet/i
-      pauseControls.replaceChildren(...groups.filter((g) => !other.test(g.group)).map(controlGroup))
+      const modern =
+        settings.mode === 'campaign' || (settings.mode === 'free' && settings.city && settings.city !== 'amara')
+      const group =
+        screen === 'jet'
+          ? settings.mode === 'free'
+            ? 'Jet · Free'
+            : 'Jet · Weapon'
+          : modern
+            ? 'Meridian'
+            : 'Drone'
+      pauseControls.replaceChildren(
+        ...groups.filter((g) => g.group === 'Both' || g.group.startsWith(group)).map(controlGroup),
+      )
       resumeButton.focus({ preventScroll: true })
     },
     best(list) {
-      for (const [id, el] of ratings) {
-        el.hidden = !list[id]
-        el.textContent = list[id] ? `Best ${list[id]}` : ''
-      }
+      hangar.best(list)
     },
     result(data) {
       cancelAnimationFrame(resultFrame)
@@ -2107,7 +1884,9 @@ export function makeHud(host: HTMLElement): Hud {
             reading('star', 'Rating', h('b', 'rating', data.rating)),
             reading('target', 'Score', total.el),
             reading('timer', 'Time', h('b', 'value', time)),
-            reading('crosshair', 'Accuracy', h('b', 'value', Math.round(data.accuracy * 100) + '%')),
+            data.defended !== undefined
+              ? reading('shield-check', 'Drones stopped', h('b', 'value', String(data.defended)))
+              : reading('crosshair', 'Accuracy', h('b', 'value', Math.round(data.accuracy * 100) + '%')),
           ),
           h(
             'div',

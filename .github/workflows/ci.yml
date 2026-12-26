@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, codex/meridian]
   pull_request:
 
 permissions:
@@ -38,6 +38,8 @@ jobs:
         run: >-
           node --test --test-concurrency=1 --test-skip-pattern="small screens"
           tests/browser.mjs tests/navigation.mjs tests/graph-path.mjs tests/workspace.mjs
+      - name: Strike campaign and WSO smoke test with software WebGL
+        run: node --test tests/strike-browser.mjs
 
   macos-shell:
     name: Compile the macOS shell

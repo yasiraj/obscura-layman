@@ -5,6 +5,9 @@ import { Offline, warm } from './bytes'
 import { makeHud, type Settings } from './hud'
 import { makeInput } from './input'
 import { places } from './maps'
+import { cityFor, operationFor, type Operation } from './operations/briefs'
+import { makeMeridian } from './operations/flight'
+import { campaignBook } from './operations/logbook'
 import { makeMission } from './mission'
 import { makePatrol } from './patrol'
 import { makePost } from './post'
@@ -58,6 +61,7 @@ export function startGame(host: HTMLElement) {
   let paused = 0
   let gone = false
   let chosen = hud.settings.quality
+  let followUp: Operation | undefined
 
   // ---- picture size follows the frame rate
   /** Scene pixels for each screen point: the most each quality asks for, and the least it accepts. */
@@ -130,11 +134,17 @@ export function startGame(host: HTMLElement) {
     hud.result(null)
     hud.show('loading')
     const free = settings.mode === 'free'
-    const story = stories[free ? 'harbour' : settings.story]
+    followUp = undefined
+    const ticket = settings.mode === 'campaign' ? operationFor(settings.operation) : null
+    const metro =
+      ticket?.city ??
+      (craft === 'drone' && free && settings.city && settings.city !== 'amara' ? cityFor(settings.city) : null)
+    const story = stories[free || ticket ? 'harbour' : settings.story]
     const map = free ? settings.map : story.jet.map
-    const title = craft === 'drone' ? 'Port Amara' : places[map]
-    const note =
-      craft === 'drone'
+    const title = metro?.name ?? (craft === 'drone' ? 'Port Amara' : places[map])
+    const note = ticket
+      ? ticket.name + '  /  Warden 3'
+      : craft === 'drone'
         ? 'Warden 3 is climbing to its station'
         : (Object.values(stories).find((s) => s.jet.map === map) ?? story).jet.loading
     hud.loading(0, title, note)
@@ -156,10 +166,16 @@ export function startGame(host: HTMLElement) {
         settings,
         free,
         map,
-        mission: keep ?? makeMission(settings.difficulty, craft, free, story),
+        mission: keep ?? makeMission(settings.difficulty, craft, free, story, !!metro),
       }
-      const weather = free ? settings.weather : craft === 'drone' ? 'day' : story.jet.weather
-      const make = craft === 'drone' ? makePatrol : makeSortie
+      const weather = ticket
+        ? ticket.weather
+        : free
+          ? settings.weather
+          : craft === 'drone'
+            ? 'day'
+            : story.jet.weather
+      const make = metro ? makeMeridian : craft === 'drone' ? makePatrol : makeSortie
       flight = await make(tools, weather, (f) => hud.loading(0.58 + f * 0.3, title, note))
       refresh()
       hud.loading(0.92, title, note)
@@ -195,6 +211,7 @@ export function startGame(host: HTMLElement) {
     state = 'pause'
     paused = performance.now()
     input.stop()
+    flight?.suspend?.(true)
     sound.pause(true)
     hud.pause(true)
   }
@@ -202,6 +219,7 @@ export function startGame(host: HTMLElement) {
     if (state !== 'pause') return
     state = 'play'
     hud.pause(false)
+    flight?.suspend?.(false)
     sound.pause(false)
     begun()
     input.start(() => pause())
@@ -222,12 +240,14 @@ export function startGame(host: HTMLElement) {
     renderer.clear()
     hud.show('title')
   }
-  const first = (s: Settings) => (s.mode === 'free' ? s.craft : stories[s.story].flights[0].craft)
+  const first = (s: Settings) =>
+    s.mode === 'campaign' ? 'drone' : s.mode === 'free' ? s.craft : stories[s.story].flights[0].craft
   const begin = (s: Settings) => {
     sound.start()
     sound.hush()
     volumes(s)
     last = structuredClone(s)
+    if (s.mode === 'campaign') campaignBook.select(operationFor(s.operation).id)
     void load(first(last), last, null)
   }
   hud.on = {
@@ -240,10 +260,16 @@ export function startGame(host: HTMLElement) {
       if (state !== 'loading') refresh()
     },
     resume,
+    next: () => {
+      if (!followUp || state !== 'result') return
+      Object.assign(hud.settings, { operation: followUp.id, mode: 'campaign' })
+      begin(hud.settings)
+    },
     retry: () => {
       // A failed strike flight restarts from the strike, not from the beginning.
       const jet =
         tools &&
+        last.mode === 'mission' &&
         !tools.free &&
         !tools.mission.drone() &&
         tools.mission.state.stage !== 'won' &&
@@ -287,6 +313,19 @@ export function startGame(host: HTMLElement) {
   }
   hud.best(best)
   function report({ mission, free }: Tools) {
+    if (flight?.debrief && last.mode === 'campaign') {
+      const r = flight.debrief()
+      if (r.won) {
+        followUp = campaignBook.complete(operationFor(last.operation), {
+          rating: r.rating,
+          score: r.score,
+          difficulty: last.difficulty,
+        })
+        if (followUp) r.next = 'Next  ·  ' + followUp.name
+      }
+      hud.result(r)
+      return
+    }
     const r = mission.result()
     const { id, ending } = mission.story
     hud.result({
@@ -332,13 +371,13 @@ export function startGame(host: HTMLElement) {
       hud.loading(0, 'Port Amara is safe', 'The search team is going through the documents')
     } else if (flight.done === 'over') {
       ending += dt
-      if (ending > 4.5) {
+      if (ending > 4.5 || flight.debrief) {
         flight.done = null
         state = 'result'
         input.stop()
         sound.music('none')
         sound.engine('none', 0, 0)
-        sound.cue(tools.mission.state.stage === 'won' ? 'win' : 'fail')
+        if (!flight.debrief) sound.cue(tools.mission.state.stage === 'won' ? 'win' : 'fail')
         report(tools)
       }
     }
@@ -362,7 +401,43 @@ export function startGame(host: HTMLElement) {
 
   hud.controls([
     {
-      group: 'Drone, Warden 3',
+      group: 'Meridian · Drone crew',
+      items: [
+        ['Mouse', 'Pan  /  pull to release tracking'],
+        ['Wheel or Z', 'Zoom in  /  X to zoom out'],
+        ['T', 'Next contact or objective'],
+        ['G', 'Return to convoy or rescue drone'],
+        ['R', 'Track under sight or release'],
+        ['C', 'Move or halt the convoy'],
+        ['V', 'Cycle camera sensor'],
+        ['E', 'Scan, connect or deliver'],
+        ['J', 'Hold to jam a tracked drone'],
+        ['1 2', 'Choose weapon or power upgrade'],
+        ['Click or Space', 'Fire  /  skip cinematic'],
+        ['F', 'Show or hide escort camera'],
+        ['M', 'Local or city map'],
+        ['W A S D', 'Move orbit  /  Shift for speed'],
+      ],
+    },
+    {
+      group: 'Jet · Weapon systems officer',
+      items: [
+        ['Mouse', 'Aim the sensor sight'],
+        ['R or T', 'Cycle contacts'],
+        ['Wheel or Z', 'Zoom to identify'],
+        ['E', 'Track or release'],
+        ['X', 'Clear designation'],
+        ['G', 'Track mission target'],
+        ['V', 'Change sensor'],
+        ['C', 'Pod or rear seat'],
+        ['1 2 3', 'Select weapon'],
+        ['Click or Space', 'Fire or release'],
+        ['F', 'Flares'],
+        ['J', 'Jammer'],
+      ],
+    },
+    {
+      group: 'Drone · Port Amara',
       items: [
         ['Mouse', 'Move the camera'],
         ['Wheel', 'Zoom'],
@@ -377,7 +452,7 @@ export function startGame(host: HTMLElement) {
       ],
     },
     {
-      group: 'Jet, Tern 21',
+      group: 'Jet · Free flight',
       items: [
         ['Mouse', 'Point where to fly'],
         ['A D and arrows', 'Fly by hand'],

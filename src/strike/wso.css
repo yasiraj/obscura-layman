@@ -1,0 +1,267 @@
+/* The back seat's own glass. It sits under the shared overlay, which keeps the radio, objectives and menus. */
+.wso {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  color: #dcefe6;
+  font:
+    400 14px 'IBM Plex Mono',
+    ui-monospace,
+    monospace;
+  font-variant-numeric: tabular-nums;
+  --ink: #b4f7da;
+  --dim: #83a99a;
+  --amber: #f8bc56;
+  --red: #ff7072;
+  --panel: rgba(8, 15, 17, 0.86);
+  --edge: rgba(130, 190, 168, 0.32);
+}
+.wso * {
+  box-sizing: border-box;
+  margin: 0;
+}
+.wso > canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.wso b {
+  font-family: Inter, 'Segoe UI', sans-serif;
+  font-weight: 700;
+}
+
+/* The sensor screen: a bezel round the pod picture */
+.wso-bezel {
+  position: absolute;
+  inset: 0;
+  border: 0.75em solid #10161a;
+  border-radius: 0;
+}
+.wso-bezel::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--edge);
+  border-radius: 0.9em;
+  box-shadow:
+    0 0 0 1em #10161a,
+    inset 0 0 6em rgba(0, 0, 0, 0.45);
+}
+.wso-keys {
+  position: absolute;
+  left: 0.12em;
+  top: 40%;
+  display: flex;
+  flex-direction: column;
+  gap: 1.3em;
+}
+.wso-keys i {
+  width: 0.5em;
+  height: 2.4em;
+  border-radius: 0.15em;
+  background: #27323a;
+}
+.wso-keys i.on {
+  background: var(--ink);
+}
+.wso-keys.far {
+  left: auto;
+  right: 0.12em;
+}
+
+.wso[data-view='seat'] .wso-bezel,
+.wso[data-view='seat'] .wso-keys {
+  display: none;
+}
+
+.wso-strip {
+  position: absolute;
+  top: 1.4em;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  white-space: nowrap;
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  border-radius: 0.3em;
+}
+.wso-strip div {
+  padding: 0.3em 0.75em 0.4em;
+  border-left: 1px solid var(--edge);
+  text-align: center;
+  min-width: 5.2em;
+}
+.wso-strip div:first-child {
+  border-left: 0;
+}
+.wso-strip span {
+  display: block;
+  color: var(--dim);
+  font-size: 0.72em;
+  letter-spacing: 0.08em;
+}
+.wso-strip div[data-tone='warn'] {
+  color: var(--amber);
+}
+.wso-strip div[data-tone='bad'] {
+  color: var(--red);
+}
+.wso-strip div[data-tone='track'] {
+  background: var(--ink);
+  color: #07130f;
+}
+.wso-strip div[data-tone='track'] span {
+  color: #1d4535;
+}
+
+.wso-front,
+.wso-arms {
+  position: absolute;
+  bottom: 1.43em;
+  width: 19em;
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  border-top: 0.2em solid var(--ink);
+  border-radius: 0.3em;
+}
+.wso-front {
+  left: 1.43em;
+}
+.wso-arms {
+  right: 1.43em;
+}
+.wso header {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.6em;
+  padding: 0.4em 0.85em;
+  border-bottom: 1px solid var(--edge);
+}
+.wso header span {
+  color: var(--dim);
+}
+.wso-say {
+  padding: 0.5em 0.85em;
+  min-height: 3.8em;
+  font:
+    600 1.05em/1.35 Inter,
+    sans-serif;
+  color: #fff;
+}
+.wso-say.fresh {
+  background: rgba(180, 247, 218, 0.14);
+}
+.wso-say[data-tone='bad'] {
+  color: #ffd9da;
+  background: rgba(255, 112, 114, 0.22);
+}
+.wso-flight {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  border-top: 1px solid var(--edge);
+}
+.wso-flight div {
+  padding: 0.3em 0 0.4em;
+  text-align: center;
+}
+.wso-flight span {
+  display: block;
+  color: var(--dim);
+  font-size: 0.72em;
+}
+.wso-arms ol {
+  list-style: none;
+  padding: 0.35em 0;
+}
+.wso-arms li {
+  display: grid;
+  grid-template-columns: 1.6em 1fr auto;
+  align-items: center;
+  gap: 0.2em 0.5em;
+  padding: 0.22em 0.85em;
+  color: var(--dim);
+}
+.wso-arms li kbd {
+  font: inherit;
+  border: 1px solid var(--edge);
+  border-radius: 0.2em;
+  text-align: center;
+}
+.wso-arms li.on {
+  color: #fff;
+  background: rgba(180, 247, 218, 0.16);
+  box-shadow: inset 0.22em 0 var(--ink);
+}
+.wso-arms li.empty {
+  color: var(--red);
+}
+.wso-arms li i {
+  grid-column: 2 / 4;
+  height: 0.18em;
+  background: var(--ink);
+  transform-origin: left;
+  opacity: 0.7;
+}
+.wso-cue {
+  padding: 0.45em 0.85em;
+  border-top: 1px solid var(--edge);
+  border-bottom: 1px solid var(--edge);
+  text-align: center;
+  line-height: 1.3;
+  min-height: 3.6em;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--dim);
+}
+.wso-cue[data-tone='ready'] {
+  background: var(--amber);
+  color: #1d1202;
+  font-weight: 700;
+}
+.wso-cue[data-tone='warn'] {
+  color: var(--amber);
+}
+.wso-cue[data-tone='bad'] {
+  color: var(--red);
+}
+.wso-cue[data-tone='hot'] {
+  background: var(--red);
+  color: #1d0506;
+  font-weight: 700;
+}
+.wso-systems {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.15em 1.1em;
+  padding: 0.45em 0.85em 0.55em;
+}
+.wso-systems div {
+  display: flex;
+  justify-content: space-between;
+  color: var(--dim);
+}
+.wso-systems em {
+  font-style: normal;
+  color: #fff;
+}
+.wso-systems [data-tone='warn'] em {
+  color: var(--amber);
+}
+.wso-systems [data-tone='bad'] em {
+  color: var(--red);
+}
+.wso-systems [data-tone='on'] em {
+  color: var(--ink);
+}
+
+/* The pilot's glass is not the back seat's */
+.wso-on .strike-hud canvas,
+.wso-on .strike-hud .corner,
+.wso-on .strike-hud .waypoint {
+  display: none !important;
+}

@@ -1,4 +1,7 @@
-/** Tern 21: in low, past the defences, onto the targets and home. The map and the story decide where. */
+/**
+ * Tern 21: in low, past the defences, onto the targets and home. The map and the story decide where.
+ * In a mission the player is the weapons officer (wso.ts) and a pilot flies; free flight is flown by hand.
+ */
 import * as T from 'three'
 import { makeResupply, weapons, type Shot, type Weapon } from './combat'
 import type { Site, Target } from './contract'
@@ -21,6 +24,7 @@ import { maps, places } from './maps'
 import { makeMovers } from './movers'
 import { makeStage, type Flight, type Tools, type Unit } from './stage'
 import { angle, clamp, lerp, smooth } from './util'
+import { makeStation } from './wso'
 import type { Weather } from './weather'
 
 const arms: Weapon[] = ['cannon', 'missile', 'bomb']
@@ -42,6 +46,9 @@ export async function makeSortie(
   const rule = tuning[settings.difficulty]
   const easy = settings.difficulty === 'easy',
     hard = settings.difficulty === 'hard'
+
+  /** In missions the player sits in the back seat. */
+  const wso = !free
 
   // ---- the player
   const jet = makeAircraft(new T.Vector3(site.approach[0].x + 40, 150, HOME), 0.04, 235)
@@ -69,11 +76,11 @@ export async function makeSortie(
   const nose = new T.Vector3(0, 0, -1),
     aimDir = new T.Vector3(0, 0, -1),
     camDir = new T.Vector3(0, 0, -1)
-  const FLARES = 30
+  const FLARES = wso ? 36 : 30
   const ammo: Record<Weapon, number> = {
-    cannon: 480,
-    missile: free ? 16 : easy ? 10 : 8,
-    bomb: free ? 16 : easy ? 9 : 7,
+    cannon: wso ? 600 : 480,
+    missile: free ? 16 : easy ? 14 : 12,
+    bomb: free ? 16 : easy ? 12 : 10,
   }
   const full = { ...ammo }
   const ready: Record<Weapon, number> = { cannon: 1, missile: 1, bomb: 1 }
@@ -147,7 +154,8 @@ export async function makeSortie(
     )
   }
   function inspect(dt: number) {
-    if (mission.state.revealed || dead) return
+    // The weapons officer identifies ships through the sensor pod instead.
+    if (wso || mission.state.revealed || dead) return
     for (const x of suspects) {
       if (x.known || x.unit.target.hp <= 0) continue
       const d = v.copy(x.unit.target.position).sub(jet.position).length()
@@ -265,7 +273,8 @@ export async function makeSortie(
   }
 
   // ---- flying
-  function pilot(dt: number) {
+  /** Free flight: the player's mouse and keys move the stick. */
+  function byHand(dt: number) {
     // During the strike camera, and after the end, the autopilot has the jet.
     const auto = !!cut || mission.over()
     const m = auto ? { x: 0, y: 0 } : input.look(dt)
@@ -295,7 +304,6 @@ export async function makeSortie(
     // The ground is read at a few points only, so its height comes in steps. Rise to it fast, sink from it slowly.
     const land = floorAt(jet.position, jet.velocity, aimDir)
     floor += (land - floor) * (1 - Math.exp(-dt * (land > floor ? 9 : 1.6)))
-    const over = jet.position.y - land
     if (manual > 0) {
       stick.roll = roll
       stick.pitch = pull || (roll ? 0.22 : 0)
@@ -306,13 +314,20 @@ export async function makeSortie(
       goal.copy(jet.position).addScaledVector(aimDir, 2600)
       chase(jet, goal, hard && !auto ? -400 : floor + (easy ? 26 : 13), stick, map === 'valley')
     }
+    stick.throttle = input.axis(['KeyS'], ['KeyW'])
+    stick.boost = input.held('ShiftLeft', 'ShiftRight', 'KeyE')
+    stick.brake = input.held('KeyS') && jet.throttle < 0.3
+  }
+  function pilot(dt: number) {
+    const auto = !!cut || mission.over()
+    if (station) Object.assign(stick, station.fly(dt))
+    else byHand(dt)
+    const land = floorAt(jet.position, jet.velocity, aimDir)
+    const over = jet.position.y - land
     // Storm air pushes the jet about.
     const rough = stage.sky.state.preset.wind > 1.6 ? 1 : 0.25
     stick.roll += Math.sin(state.time * 1.7) * Math.sin(state.time * 2.9) * 0.05 * rough
     stick.pitch += Math.sin(state.time * 2.3) * Math.sin(state.time * 1.3) * 0.028 * rough
-    stick.throttle = input.axis(['KeyS'], ['KeyW'])
-    stick.boost = input.held('ShiftLeft', 'ShiftRight', 'KeyE')
-    stick.brake = input.held('KeyS') && jet.throttle < 0.3
     fly(jet, stick, dt)
     const r = own.craft.root
     r.position.copy(jet.position)
@@ -326,8 +341,11 @@ export async function makeSortie(
     own.state.lamps = weather === 'day' ? 0 : 0.6
     // Ground, sea and towers
     const p = jet.position
-    if (auto) p.y = Math.max(p.y, Math.max(0, site.height(p.x, p.z)) + 12)
+    // The pilot manages the fuel, and never flies the crew into the ground.
+    if (station) jet.fuel = Math.max(jet.fuel, 0.16)
+    if (auto || station) p.y = Math.max(p.y, Math.max(0, site.height(p.x, p.z)) + 12)
     if (p.y < Math.max(0.8, site.height(p.x, p.z) + 1.4)) crash('crash')
+    if (station) return
     for (const mast of site.masts)
       if (p.y < mast.top && Math.hypot(p.x - mast.x, p.z - mast.z) < mast.r + 5) crash('crash')
     for (const t of site.targets) {
@@ -719,6 +737,8 @@ export async function makeSortie(
     return best
   }
   function watchStrike(real: number) {
+    // In the back seat the sensor pod is the view of the strike.
+    if (wso) return
     if (!cut) {
       const b = mine.find(
         (m) =>
@@ -840,14 +860,16 @@ export async function makeSortie(
       if (map === 'korvane' && jet.position.z < 5600) stage.once('seaStacks')
       if (map === 'strait' && jet.position.z < 9500) stage.once('lanternScout')
       if (map === 'valley' && jet.position.z < 11200) stage.once('shadowBends')
-      if (exposure > 0.6 && mission.state.since > 14) stage.once('tooHigh')
+      // Height is the pilot's business in the back seat.
+      if (!station && exposure > 0.6 && mission.state.since > 14) stage.once('tooHigh')
     }
     if (st === 'reactor') {
       if (map === 'korvane' && mission.state.since > 3) stage.once('siteEmpty')
       if (map === 'strait' && sense.toSite < 4600) stage.once('corvetteWarn')
       if (map === 'valley' && sense.toSite < 2800) stage.once('convoyHint')
       if (sense.toSite < 3600) stage.once('launcherHint')
-      if (arms[weapon] === 'bomb') stage.once('bombHint')
+      if (station ? station.weapon === 2 && sense.toSite < 4200 : arms[weapon] === 'bomb')
+        stage.once('bombHint')
     }
     if (st === 'intercept') stage.once('enemyReact')
     if (jet.fuel < 0.22) stage.once('fuelLow')
@@ -919,6 +941,19 @@ export async function makeSortie(
   function show(dt: number) {
     const now = attitudeOf(jet.attitude)
     const st = mission.state.stage
+    if (station) {
+      station.draw(dt)
+      // The shared overlay still runs its objectives, radio, alarms and messages.
+      view.markCount = 0
+      view.target = view.bomb = view.gun = view.path = view.nose = view.waypoint = null
+      view.chain = mission.state.step
+      view.threatCount = 0
+      for (const m of inbound()) threat(m.position, now.heading, 'missile', true)
+      view.damage = 1 - mission.state.hull
+      hud.objectives(mission.objectives())
+      hud.jet(view, dt)
+      return
+    }
     camera.updateMatrixWorld()
     board.clear()
     const picked = arms[weapon]
@@ -1041,11 +1076,11 @@ export async function makeSortie(
   own.craft.root.traverse((o) => o.layers.set(OWN))
   scene.traverse((o) => (o as T.Light).isLight && o.layers.enable(OWN))
   tools.post.overlay = (eyeCam) => {
-    if (!own.craft.root.visible || cut) return
+    if (!own.craft.root.visible || cut || station?.view === 'pod') return
     const c = eyeCam as T.PerspectiveCamera
     const near = c.near,
       far = c.far
-    c.near = cockpit ? 0.04 : 1
+    c.near = cockpit || station ? 0.04 : 1
     c.far = 400
     c.layers.set(OWN)
     c.updateProjectionMatrix()
@@ -1060,11 +1095,31 @@ export async function makeSortie(
     c.updateProjectionMatrix()
   }
 
+  const station = wso
+    ? makeStation({
+        tools,
+        stage,
+        jet,
+        ammo,
+        goals: main,
+        extras: extra,
+        suspects,
+        reveal,
+        foes,
+        wing,
+        own,
+        inbound,
+        defences: () => ({ flares, jam, jamming, hot }),
+      })
+    : null
+
   hud.mission(free ? place : story.name, 'Tern 21')
   hud.show('jet')
   sound.ambience(weather === 'storm' ? 'storm' : 'sea')
   sound.music('calm')
   if (mission.full && !free) stage.say('jetBrief')
+  // After the briefing, the pilot's own word on who does what.
+  if (station) stage.later(0.5, () => stage.say('backseat'))
   camera.position.copy(jet.position).add(v.set(0, 5, 24))
   camera.near = 2.5
   progress(1)
@@ -1084,7 +1139,9 @@ export async function makeSortie(
       ammo,
       traffic,
       suspects,
+      station,
       set: (o: { weapon?: number; cockpit?: boolean; target?: string }) => {
+        if (station) return station.set(o)
         if (o.weapon !== undefined && o.weapon !== weapon) ((weapon = o.weapon), (lock = 0))
         if (o.cockpit !== undefined) cockpit = o.cockpit
         if (o.target) goalTarget = targets.find((t) => t.id === o.target) ?? null
@@ -1094,10 +1151,12 @@ export async function makeSortie(
         exposure,
         flares,
         jam,
+        jamming,
         dead,
         goal: goalTarget?.id,
         inbound: inbound().length,
         cut: !!cut,
+        ...station?.info(),
       }),
     },
     update(real) {
@@ -1106,11 +1165,12 @@ export async function makeSortie(
       watchStrike(real)
       const mineNow = !cut && !filmed
       const dt = cut ? real * (cut.hit >= 0 ? 0.5 : 0.8) : real
-      if (input.hit('KeyC') && mineNow) cockpit = !cockpit
+      if (input.hit('KeyC') && mineNow && !station) cockpit = !cockpit
       if (!dead) {
         pilot(dt)
         nose.set(0, 0, -1).applyQuaternion(jet.attitude)
-        if (mineNow) shoot(dt)
+        if (station) (station.operate(dt), station.work(dt))
+        else if (mineNow) shoot(dt)
         if (mineNow) protect(dt)
         rearm(dt)
         if (smoke)
@@ -1143,19 +1203,34 @@ export async function makeSortie(
       const st = mission.state.stage
       if (st === 'ingress') sound.music('hunt')
       if (st === 'reactor') sound.music('strike')
-      film(real)
+      if (station && !dead) station.film(real)
+      else film(real)
+      if (station && dead) {
+        // The crash is watched through an ordinary lens, whatever the pod was set to.
+        lens.sensor = 'colour'
+        camera.fov = 58
+        camera.updateProjectionMatrix()
+      }
       lens.damage = clamp((0.45 - mission.state.hull) * 1.8)
       lens.g = dead || cut ? 1 : jet.g
-      lens.drops = cockpit ? stage.sky.state.preset.rain * 0.8 : stage.sky.state.preset.rain * 0.16
+      if (!station)
+        lens.drops = cockpit ? stage.sky.state.preset.rain * 0.8 : stage.sky.state.preset.rain * 0.16
       sound.engine(dead ? 'none' : 'jet', lerp(jet.throttle * 0.75, 1, jet.boost), jet.speed)
       const h = jet.position.y
       nose.set(0, 0, -1).applyQuaternion(camera.quaternion).setY(0).normalize()
       focus.copy(jet.position).addScaledVector(nose, 240)
       if (cut) focus.copy(cut.target.position)
-      stage.draw(dt, focus, clamp(260 + h * 0.6, 280, 620), stage.sky.state.preset.rain * 0.4)
+      const framed = station && !dead ? station.framing() : null
+      stage.draw(
+        dt,
+        framed?.focus ?? focus,
+        framed?.span ?? clamp(260 + h * 0.6, 280, 620),
+        stage.sky.state.preset.rain * (station?.view === 'pod' ? 0.12 : 0.4),
+      )
       if (!cut) show(dt)
     },
     dispose() {
+      station?.dispose()
       tools.post.overlay = null
       stage.dispose()
     },

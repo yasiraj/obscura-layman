@@ -24,10 +24,13 @@ The included scenario, Operation Breakwater, is a six-hour maritime exercise in 
 
 `strike.html` is a separate, equally fictional game in the same world. Open it from the gamepad button or the brand menu.
 
-- **Three missions:** Glass Harbour (a drone over a port city, then a jet), Night Lantern (a dark strait with one armed freighter among honest ones) and Long Shadow (a canyon run at dusk).
-- **Free play:** fly the drone or the jet by day, dusk, night or storm, with no story.
-- **Choices count:** suspects and ships must be identified by evidence, and harm to civilians costs points or ends the mission.
-- **Needs:** a mouse, a keyboard and graphics acceleration. Choose Low graphics on an older computer. The picture also gets coarser by itself when the computer falls behind.
+- **Meridian** adds 30 voiced drone missions across ten cities, with three flights in each chapter. Choose any chapter, or launch the next mission from your last visit. Your best ratings and scores stay on this device.
+- **Convoy duty** begins with **C** to move or hold the vehicles. Use **T** to track a contact, then hold **J** to jam it or fire after lock with **Space**. **G** returns to the convoy or rescue drone. **F** toggles the live escort camera. **V** cycles sensors. Follow the prompt for **E** to survey, dispatch aid or time a drop.
+- **Original missions** include Glass Harbour, Night Lantern and Long Shadow. In jet missions you are the weapon systems officer. The pilot handles the flight. **C** swaps the targeting pod and rear seat, **R** cycles contacts, **G** selects the mission target, and **F** and **J** operate countermeasures.
+- **Free play** offers 11 drone cities including Port Amara and three manual jet maps, with day, dusk, night and storm conditions.
+- **Difficulty and controls** are in the main menu. Press **Esc** or **P** to pause, including during a cinematic. **Space** skips a campaign cutscene.
+- **Civilian safety** affects the score and can end the mission.
+- **Requirements** include a mouse, keyboard and graphics acceleration. On slower computers choose Low graphics. Resolution adjusts automatically during flight.
 
 The build puts the app, map, fonts and models in one HTML file that works offline. Notes, saved views, settings and Range assessments stay in local browser storage.
 

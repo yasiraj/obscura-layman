@@ -60,7 +60,9 @@ for n, line in enumerate(todo):
             ["ffmpeg", "-v", "error", "-y", "-i", wav, "-af", RADIO, "-ac", "1", "-c:a", "aac_at", "-b:a", "32k",
              "-map_metadata", "-1", "-movflags", "+faststart", path(line)], check=True)
     marks[line["id"]] = key(line)
-    json.dump(marks, open(marks_path, "w"), indent=1, sort_keys=True)
+    with open(marks_path, "w") as out:
+        json.dump(marks, out, indent=2, sort_keys=True)
+        out.write("\n")
 else:
     print("all", len(lines), "lines are up to date")
 print(sum(os.path.getsize(path(l)) for l in lines if os.path.exists(path(l))), "bytes", round(time.time() - began), "s")

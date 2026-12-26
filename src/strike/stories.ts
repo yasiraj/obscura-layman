@@ -45,7 +45,7 @@ export const stories: Record<StoryId, Story> = {
     ],
     flights: [
       { craft: 'drone', name: 'Warden 3', text: 'Surveillance drone over Port Amara' },
-      { craft: 'jet', name: 'Tern 21', text: 'Strike jet to the Korvane reactor' },
+      { craft: 'jet', name: 'Tern 21', text: 'Weapons officer in the back seat, on to Korvane' },
     ],
     jet: {
       map: 'korvane',
@@ -73,11 +73,11 @@ export const stories: Record<StoryId, Story> = {
       'Three freighters look the same on radar. One carries the launchers. The other two have ordinary crews.',
     ],
     rules: [
-      'Check each freighter up close',
+      'Zoom in to identify each freighter',
       'Never fire on an unchecked ship',
-      'Stay low, the warships see far',
+      'Flares and jammer are your job',
     ],
-    flights: [{ craft: 'jet', name: 'Tern 21', text: 'Strike jet, low over the water at night' }],
+    flights: [{ craft: 'jet', name: 'Tern 21', text: 'Weapons officer, low over the water at night' }],
     jet: {
       map: 'strait',
       place: 'Sable Strait',
@@ -113,11 +113,11 @@ export const stories: Record<StoryId, Story> = {
       'Radars cover the sky above the peaks. The only way in is the river canyon, below the rim.',
     ],
     rules: [
-      'Stay under the canyon rim',
-      'Slow down for the tight bends',
+      'Hold a target and the pilot attacks it',
+      'Keep the spot on it until the bomb lands',
       'Leave the village and its road alone',
     ],
-    flights: [{ craft: 'jet', name: 'Tern 21', text: 'Strike jet through the canyon at dusk' }],
+    flights: [{ craft: 'jet', name: 'Tern 21', text: 'Weapons officer, through the canyon at dusk' }],
     jet: {
       map: 'valley',
       place: 'Tarn Valley',

@@ -4,7 +4,7 @@ import type { Assets } from './assets'
 import { blastDamage, gap, makeCombat, weapons, type Impact, type Shot } from './combat'
 import type { Context, Craft, CraftName, Effects, Kind, MakeCraft, Scenery, Side, Target } from './contract'
 import type { Crowd } from './crowd'
-import type { Hud, Mark, Settings } from './hud'
+import type { Hud, Mark, Result, Settings } from './hud'
 import type { Input } from './input'
 import type { Mission } from './mission'
 import type { Post, Sensor } from './post'
@@ -43,6 +43,8 @@ export type Flight = {
   /** The flight is over; the shell decides what follows. */
   done: 'handover' | 'over' | null
   stage: Stage
+  suspend?(paused: boolean): void
+  debrief?(): Result
   dispose(): void
 }
 export type Unit = {
@@ -68,6 +70,7 @@ export async function makeStage<G extends Ground>(
   const ctx: Context = { renderer, assets, sky }
   const world = build(ctx)
   scene.add(world.root)
+  const cityLight = world.root.userData.meridian ? sky.cityLighting() : null
   const sea = makeSea(assets, world.shore, world.extent)
   scene.add(sea.mesh)
   const effects = effectsFor(ctx, world.height)
@@ -84,7 +87,16 @@ export async function makeStage<G extends Ground>(
   /** Where the camera points without the shake */
   const still = new T.Quaternion()
   let shaken = false
-  const look = { exposure: 1, sensor: 'colour' as Sensor, seconds: 0, damage: 0, g: 1, noise: 0, drops: 0 }
+  const look = {
+    metro: !!cityLight,
+    exposure: 1,
+    sensor: 'colour' as Sensor,
+    seconds: 0,
+    damage: 0,
+    g: 1,
+    noise: 0,
+    drops: 0,
+  }
   const s = {
     time: 0,
     /** Knocks that die away, and the steady rumble of speed and rough air; both 0..1 */
@@ -395,7 +407,10 @@ export async function makeStage<G extends Ground>(
     if (s.crowd && s.people) s.crowd.update(s.people.people, eye, s.near, s.limit)
     if (s.quiet) return
     look.seconds = s.time
-    look.exposure = sky.state.preset.exposure
+    cityLight?.(camera, look.sensor === 'colour')
+    look.exposure =
+      sky.state.preset.exposure *
+      (cityLight && look.sensor === 'colour' ? { day: 0.88, dusk: 0.91, night: 1, storm: 0.97 }[weather] : 1)
     post.render(scene, camera, look)
   }
   function dispose() {

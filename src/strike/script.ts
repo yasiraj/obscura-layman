@@ -1,11 +1,35 @@
 /** Every radio line in the game. All names, places, forces and events are invented.
  * Voices are rendered from this file by scripts/strike/voices.py; the file name is the id.
  * Ids that mission.ts announces are used here unchanged. */
+import { operations } from './operations/briefs.ts'
 import type { RadioLine } from './contract'
 
 type Script = Record<string, [who: RadioLine['who'], text: string]>
 
 const script: Script = {
+  march: ['Lead', 'We have the road. Stay with us, Warden.'],
+  halt: ['Lead', 'Holding. Give us the word.'],
+  lostCar: ['Lead', 'We lost a vehicle. Keep the others moving.'],
+  convoyHelp: ['Lead', 'Press C to get us rolling. Press it again if you need us to stop.'],
+  droneInbound: ['Warning', 'Incoming drones. Check your scope.'],
+  firstWave: ['Overwatch', 'Press T to track the red contact. Wait for a lock, then fire.'],
+  clearAir: ['Wing', 'The air is clear.'],
+  watchRoad: ['Overwatch', 'Follow the lead vehicle. Watch your sensor and keep it in frame.'],
+  markBeacon: ['Analyst', 'Check the code on each beacon. We only need one.'],
+  wrongBeacon: ['Analyst', 'That is a recording. Check the others.'],
+  radioFixed: ['Lead', 'Loud and clear. Thank you, Warden.'],
+  droneDrop: ['Lead', 'Wait until the drop indicator is in the ring, then release.'],
+  droneHome: ['Lead', 'Delivery confirmed. We have the package.'],
+  droneMiss: ['Analyst', 'The wind took it. You can try again.'],
+  quietSector: ['Overwatch', 'Weapons safe. Track each drone and hold J to cut its signal.'],
+  tapPulse: ['Analyst', 'Watch the signal. Tap E each time the marker crosses the band.'],
+  liftAway: ['Lead', 'Rescue drone away. Keep it covered.'],
+  sparePower: ['Lead', 'We have power to spare. The choice is yours.'],
+  minuteLeft: ['Warning', 'One minute remaining.'],
+  linkWeak: ['Warning', 'Losing the convoy signal.'],
+  camHint: ['Analyst', 'Press T to find the marker. Switch sensors with V and hold E to scan.'],
+  backseat: ['Wing', 'I have the aircraft. You have the sight and the weapons.'],
+
   // Drone, Warden 3. Announced by mission.ts
   arrive: [
     'Overwatch',
@@ -76,45 +100,48 @@ const script: Script = {
   ],
   handover: ['Lead', 'Then it has to be tonight, before the fuel arrives. Warden 3, hand over to Tern 21.'],
   // Jet, Tern 21. Announced by mission.ts
-  jetBrief: ['Overwatch', 'Tern 21, she is yours. The weather is poor all the way to Korvane.'],
-  stayLow: ['Overwatch', 'Get down to the water. Stay low and their radar loses you in the waves.'],
-  radarWarning: ['Overwatch', 'A radar is sweeping you. Jam it, or drop lower.'],
+  jetBrief: [
+    'Overwatch',
+    'Tern 21, the pilot has the controls. Your sensor is live. Expect bad weather all the way to Korvane.',
+  ],
+  stayLow: ['Overwatch', 'We are going in low. Watch the search radars on the way in.'],
+  radarWarning: ['Overwatch', 'A radar is sweeping you. Jammer available.'],
   radarDown: ['Overwatch', 'Radar off the air. That opens the coast.'],
   reactorInSight: ['Lead', 'Korvane in sight. Three targets: the dome, the turbine hall and the switchyard.'],
   domeDown: ['Overwatch', 'The dome is broken open. Radiation reads normal.'],
   turbineDown: ['Overwatch', 'Turbine hall destroyed.'],
   switchyardDown: ['Overwatch', 'Switchyard is dark. Korvane will not be making power.'],
-  interceptors: ['Wing', 'Two interceptors behind you, high and fast. Turn into them.'],
+  interceptors: ['Wing', 'Two interceptors behind you, high and fast. They are on your scope.'],
   interceptorDown: ['Wing', 'Interceptor going down. I can see a parachute.'],
-  homeward: ['Wing', 'That was the last of them. Turn for home.'],
+  homeward: ['Wing', 'That was the last of them. We are turning for home.'],
   // Jet, for the game to use when it helps
   wingman: ['Wing', 'Tern 22 is on your left wing. I will watch the sky while you watch the water.'],
   tooHigh: ['Overwatch', 'You are too high. They can see you up there.'],
-  seaStacks: ['Wing', 'Rock pillars ahead. Keep them close, they hide you.'],
-  windFarm: ['Wing', 'Wind farm in front. Go between the towers, and mind the blades.'],
+  seaStacks: ['Wing', 'Rock pillars ahead. We will take cover behind them.'],
+  windFarm: ['Wing', 'Wind farm ahead. We are going between the towers.'],
   jammerOn: ['Overwatch', 'Jammer working. Their picture is full of snow.'],
   jammerHot: ['Overwatch', 'The jammer is running hot. Give it a moment to cool.'],
   launcherHint: ['Wing', 'Missile launcher on the ridge. Take it before it takes you.'],
   launcherDown: ['Wing', 'Launcher destroyed. The road in is open.'],
-  samLaunch: ['Overwatch', 'Missile in the air. Flares, and turn hard across it.'],
-  samEvaded: ['Overwatch', 'It lost you. Come back to your heading.'],
+  samLaunch: ['Overwatch', 'Missile in the air. I need flares.'],
+  samEvaded: ['Overwatch', 'It lost you. We are back on course.'],
   siteEmpty: [
     'Analyst',
     'The night shift has left the site, and there is no fuel in the core. You are clear to attack.',
   ],
-  bombHint: ['Overwatch', 'Hold her level. Release when the marker crosses the target.'],
+  bombHint: ['Overwatch', 'Stand by for the release window. Keep your sight on the target.'],
   enemyReact: ['Analyst', 'Veskaran command is calling every fighter it has. Two are answering.'],
-  damaged: ['Wing', 'You are trailing smoke, 21. Fly her gently.'],
-  fuelLow: ['Overwatch', 'Fuel is low. Ease the throttle and take the straight line home.'],
+  damaged: ['Wing', 'You are trailing smoke, 21. Check the damage display.'],
+  fuelLow: ['Overwatch', 'Fuel is low. The crew has a direct course home.'],
   // Operation Night Lantern
   lanternBrief: [
     'Overwatch',
     'Tern 21, this is Sable Strait. Lights off, and keep it quiet until you find the right ship.',
   ],
-  lanternLow: ['Overwatch', 'Down to the water. Their warships see a long way tonight.'],
+  lanternLow: ['Overwatch', 'We are dropping to the water. Their warships see a long way tonight.'],
   lanternScout: [
     'Analyst',
-    'Three freighters ahead, all alike on radar. Fly past each one and look for launchers under the tarpaulins.',
+    'Three freighters ahead, all alike on radar. Check each ship in the sight for launchers.',
   ],
   cargoClean: ['Analyst', 'Ordinary cargo, ordinary crew. Leave them be.'],
   cargoFound: ['Analyst', 'Launchers under the tarpaulins. That is the one.'],
@@ -123,7 +150,7 @@ const script: Script = {
     'Lead',
     'The strait is ahead. Your targets are the missile platform and the boat pens in the cliff.',
   ],
-  corvetteWarn: ['Wing', 'Warships near the platform. Stay low, and do not fly straight at them.'],
+  corvetteWarn: ['Wing', 'Warships near the platform. Keep an eye on their radar.'],
   corvetteDown: ['Wing', 'That warship is out of the fight.'],
   platformDown: ['Overwatch', 'The platform is burning. No missiles will leave it tonight.'],
   pensDown: ['Overwatch', 'The boat pens are closed. Nothing is coming out of that cliff.'],
@@ -131,7 +158,7 @@ const script: Script = {
   // Operation Long Shadow
   shadowBrief: ['Overwatch', 'Tern 21, Tarn Valley is ahead. The river canyon is your way in.'],
   shadowLow: ['Overwatch', 'Radar covers the peaks. Stay below the rim and they will not see you.'],
-  shadowBends: ['Wing', 'Tight bends coming up. Ease the throttle and take them one at a time.'],
+  shadowBends: ['Wing', 'Tight bends coming up. The pilot will take them one at a time.'],
   shadowSight: ['Lead', 'The valley opens here. Three targets: the factory, the rail bridge and the hangars.'],
   convoyHint: [
     'Analyst',
@@ -153,6 +180,11 @@ const script: Script = {
     'Stop. Civilians have been killed. Weapons safe. This operation is over, and there will be an inquiry.',
   ],
   lose: ['Overwatch', 'We have lost the signal. The mission is over. Rescue is already on its way.'],
+}
+for (const op of operations) {
+  script[op.id + '-intro'] = ['Overwatch', op.intro]
+  script[op.id + '-turn'] = [op.number % 2 ? 'Lead' : 'Analyst', op.turn]
+  script[op.id + '-win'] = ['Lead', op.ending]
 }
 export const lines: Record<string, RadioLine> = Object.fromEntries(
   Object.entries(script).map(([id, [who, text]]) => [id, { id, who, text }]),

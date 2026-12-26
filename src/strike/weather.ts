@@ -224,6 +224,31 @@ gl_FragColor=vec4(c,1.);
     state.preset = p
     state.lamps.value = p.lamps
   }
+  /** The cities need ground haze over several kilometres while keeping the downward sensor clear.
+   * A lower ambient fill leaves a legible shadow side on the sunlit districts. */
+  function cityLighting() {
+    const name = state.name
+    const [light, ambient, layer, fog] = {
+      day: [0.91, 0.34, 0.00049, '#a1b4bc'],
+      dusk: [0.94, 0.45, 0.00059, '#ae9288'],
+      night: [1, 0.94, 0.00048, '#26394a'],
+      storm: [0.96, 0.67, 0.00081, '#73838d'],
+    }[name] as [number, number, number, string]
+    scene.environmentIntensity *= ambient
+    sun.intensity *= light
+    sun.shadow.bias = -0.00013
+    fill.intensity *= 0.74
+    const haze = scene.fog as T.FogExp2
+    haze.color.set(fog)
+    dome.material.uniforms.fog.value.copy(haze.color)
+    const forward = new T.Vector3()
+    return (camera: T.PerspectiveCamera, colour: boolean) => {
+      const down = clamp(-camera.getWorldDirection(forward).y)
+      const high = smooth(370, 735, camera.position.y)
+      const a = high * smooth(0.16, 0.55, down)
+      haze.density = colour ? lerp(layer, layer * 0.29, a) : state.preset.haze * 0.62
+    }
+  }
   /** Fit the shadow box around what the camera is looking at. */
   const fit = makeHeld()
   const across = new T.Vector3(),
@@ -266,6 +291,6 @@ gl_FragColor=vec4(c,1.);
     sun.dispose()
     fill.dispose()
   }
-  return { state, set, follow, update, dispose }
+  return { state, set, follow, update, dispose, cityLighting }
 }
 export type Sky = ReturnType<typeof makeWeather>

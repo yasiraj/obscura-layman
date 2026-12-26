@@ -61,6 +61,8 @@ export function makeMission(
   start: 'drone' | 'jet' = 'drone',
   free = false,
   story: Story = stories.harbour,
+  /** Meridian supplies its own objectives and radio script, but shares the casualty ledger. */
+  meridian = false,
 ) {
   const rule = tuning[difficulty]
   const held: Record<Evidence, number> = { courier: 0, call: 0, crates: 0 }
@@ -216,6 +218,7 @@ export function makeMission(
     if (down.has(t.id) || over()) return
     down.add(t.id)
     if (t.side === 'friendly') s.friendlyLost++
+    if (meridian) return
     if (
       t.id === 'workshop' &&
       !free &&
@@ -261,6 +264,7 @@ export function makeMission(
     if (over() || killed + hurt === 0) return
     s.civilianDead += killed
     s.civilianHurt += hurt
+    if (meridian) return
     // Free play has no orders to break: it goes on, with a word from Overwatch now and then.
     if (free) {
       if (s.time - scolded > 45) ((scolded = s.time), say('civilianHarm'))
@@ -301,10 +305,10 @@ export function makeMission(
       case 'assess':
         return [o('Inspect the workshop damage', false, s.hold / 3.5)]
       case 'launch':
-        return [o('Take control of Tern 21', false)]
+        return [o('Check the sight in the back seat', false)]
       case 'ingress':
         return [
-          o(`Fly low to ${story.jet.place}, or jam the radars`, false),
+          o(`Monitor the approach to ${story.jet.place}`, false),
           ...(s.revealed ? [] : [o(story.search!.text, false)]),
           o('Optional: destroy both radars', down.has('radar-0') && down.has('radar-1')),
         ]
@@ -315,7 +319,7 @@ export function makeMission(
       case 'intercept':
         return [o(`Defeat the interceptors (${s.fighters}/2)`, false, s.fighters / 2)]
       case 'egress':
-        return [o('Return to the coast', false)]
+        return [o('Cover the pilot on the way home', false)]
       default:
         return []
     }
@@ -371,7 +375,7 @@ export function makeMission(
     }
   }
   if (start === 'jet') enter('launch')
-  else if (!free) say('arrive')
+  else if (!free && !meridian) say('arrive')
   return {
     full: start === 'drone',
     safe,

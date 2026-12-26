@@ -48,7 +48,7 @@ c+=texture2D(map,vUv+px).rgb+texture2D(map,vUv-px).rgb+texture2D(map,vUv+px*vec2
   up.blending = T.AdditiveBlending
   up.transparent = true
   const tone = pass(
-    `uniform sampler2D map,bloom;uniform float exposure,glow,sensor,seconds,damage,g,drops,aspect;varying vec2 vUv;
+    `uniform sampler2D map,bloom;uniform float exposure,glow,sensor,seconds,damage,g,drops,aspect,metro;varying vec2 vUv;
 float hash(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
 vec3 film(vec3 x){x*=exposure*1.55;mat3 a=mat3(.59719,.076,.0284,.35458,.90834,.13383,.04823,.01566,.83777),b=mat3(1.60475,-.10208,-.00327,-.53108,1.10813,-.07276,-.07367,-.00605,1.07602);
 x=a*x;x=(x*(x+.0245786)-.000090537)/(x*(.983729*x+.4329510)+.238081);return clamp(b*x,0.,1.);}
@@ -57,7 +57,17 @@ void main(){vec2 uv=vUv;vec2 c=uv-.5;float r2=dot(c,c);
 if(drops>.01){vec2 q=uv*vec2(aspect,1.)*14.;q.y+=seconds*.35;vec2 i=floor(q),f=fract(q)-.5;float h=hash(i);vec2 o=(vec2(hash(i+3.),hash(i+7.))-.5)*.6;float d=length(f-o);float m=smoothstep(.16*h+.02,.0,d)*step(.62,h)*drops;uv-=(f-o)*m*.05;}
 vec3 x=texture2D(map,uv).rgb+texture2D(bloom,uv).rgb*glow;
 vec3 o;
-if(sensor<.5){o=film(x);o=mix(vec3(dot(o,vec3(.2126,.7152,.0722))),o,1.07);o=mix(o,o*o*(3.-2.*o),.17);}
+if(sensor<.5){
+ o=film(x);
+ float l=dot(o,vec3(.2126,.7152,.0722));
+ o=mix(vec3(l),o,mix(1.07,.84,metro));
+ o=mix(o,o*o*(3.-2.*o),.17);
+ // Reserve amber for the sunlit tops. Cooler low values keep structure in the alleyways.
+ if(metro>.5){
+   o*=mix(vec3(.8,.97,1.08),vec3(1.045,1.,.934),smoothstep(.045,.55,l));
+   o=o*.972+vec3(.003,.006,.008)*(1.-l);
+ }
+}
 else{float l=dot(x,vec3(.25,.6,.15))*exposure;
  if(sensor<1.5){l=clamp((1.-exp(-l*.62))*1.42-.03,0.,1.);l=mix(l,l*l*(3.-2.*l),.5);o=vec3(l)*vec3(.96,1.,.98);}
  else{l=1.-exp(-l*7.);o=vec3(.12,.95,.55)*l+vec3(.0,.03,.015);}}
@@ -71,6 +81,7 @@ gl_FragColor=vec4(enc(o),1.);}`,
       exposure: { value: 1 },
       glow: { value: 0.12 },
       sensor: { value: 0 },
+      metro: { value: 0 },
       seconds: { value: 0 },
       damage: { value: 0 },
       g: { value: 1 },
@@ -171,6 +182,7 @@ gl_FragColor=finish(o);}`,
     sharpen.uniforms.sharp.value = same ? 0.5 : 1
   }
   type Look = {
+    metro?: boolean
     exposure: number
     sensor: Sensor
     seconds: number
@@ -206,6 +218,7 @@ gl_FragColor=finish(o);}`,
     const u = tone.uniforms
     u.map.value = main.texture
     u.bloom.value = glow[0].texture
+    u.metro.value = look.metro ? 1 : 0
     u.sensor.value = look.sensor === 'colour' ? 0 : look.sensor === 'infrared' ? 1 : 2
     for (const k of ['exposure', 'seconds', 'damage', 'g', 'drops'] as const) u[k].value = look[k]
     draw(tone, toned)
