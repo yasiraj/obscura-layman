@@ -71,7 +71,7 @@ for (const spec of cities)
       near = bucket(p.lots)
 
     await t.test('is a large connected city', () => {
-      assert.ok(p.lots.length >= 1500 && p.lots.length <= 4200, `lots ${p.lots.length}`)
+      assert.ok(p.lots.length >= 1500 && p.lots.length <= 6200, `lots ${p.lots.length}`)
       const xs = p.lots.map((l) => l.x),
         zs = p.lots.map((l) => l.z)
       const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs))

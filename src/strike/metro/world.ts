@@ -3,7 +3,7 @@ import * as T from 'three'
 import type { Context } from '../contract'
 import type { CitySpec, MetroCity } from './atlas'
 import { makeBridges } from './bridges'
-import { makeGround } from './ground'
+import { lean, makeGround } from './ground'
 import { makeMetroPlan } from './plan'
 import { makeSkyline } from './skyline'
 import { makeStreets } from './streets'
@@ -14,10 +14,12 @@ export function makeMetro(ctx: Context, spec: CitySpec): MetroCity {
     root = new T.Group()
   root.name = spec.name
   root.userData.meridian = spec.id
+  // How much of the open sea's blue its water keeps
+  root.userData.clarity = { selene: 0.72, caldera: 0.6, narrows: 0.45 }[spec.id as string] ?? 0.3
   const ground = makeGround(ctx, plan),
     streets = makeStreets(ctx, plan),
     bridges = makeBridges(plan),
-    trees = makeVegetation(plan),
+    trees = makeVegetation(plan, ctx),
     skyline = makeSkyline(ctx, plan)
   root.userData.street = {
     map: { value: streets.light },
@@ -41,9 +43,13 @@ export function makeMetro(ctx: Context, spec: CitySpec): MetroCity {
     parked: plan.parked,
     places: plan.places,
     update(dt, seconds, eye) {
+      // Set by the game while the picture quality is Low
+      const spare = root.userData.lean === true
+      lean.value = spare ? 1 : 0
       ground.update(seconds)
-      streets.update(eye)
-      trees.update(seconds, eye)
+      streets.update(eye, spare)
+      trees.update(seconds, eye, spare)
+      skyline.root.userData.lean = spare
       skyline.update(dt, seconds, eye)
     },
     dispose() {

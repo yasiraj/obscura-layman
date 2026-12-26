@@ -2,7 +2,8 @@
 import * as T from 'three'
 import type { Assets } from './assets'
 import type { Sky } from './weather'
-export function makeSea(assets: Assets, shore: T.Texture, extent: number) {
+/** `town`: rivers and harbours. Smaller waves, little surf, and a share of the open sea's colour. */
+export function makeSea(assets: Assets, shore: T.Texture, extent: number, town?: number) {
   const rings = 150,
     spokes = 160
   const pos: number[] = [0, 0, 0],
@@ -37,6 +38,7 @@ export function makeSea(assets: Assets, shore: T.Texture, extent: number) {
     extent: { value: extent },
     seconds: { value: 0 },
     wind: { value: 1 },
+    surfs: { value: town === undefined ? 1 : 0.42 },
     /** how far the water dissolves into haze at the horizon */
     mist: { value: 0.5 },
     deep: { value: new T.Color() },
@@ -51,7 +53,7 @@ export function makeSea(assets: Assets, shore: T.Texture, extent: number) {
   })
   material.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, u)
-    const common = `uniform sampler2D waves,shore;uniform float extent,seconds,wind;varying vec3 vSea;
+    const common = `uniform sampler2D waves,shore;uniform float extent,seconds,wind,surfs;varying vec3 vSea;
 vec3 wv(vec2 p,float d,vec2 v){return (texture2D(waves,(p+v*seconds)/d).rgb-.5);}
 vec3 wg(vec2 p,float d,vec2 v,vec2 x,vec2 y){return textureGrad(waves,(p+v*seconds)/d,x/d,y/d).rgb-.5;}
 float bed(vec2 p){vec2 q=p/extent+.5;if(q.x<0.||q.y<0.||q.x>1.||q.y>1.)return 1.;return textureLod(shore,q,0.).r;}`
@@ -81,6 +83,7 @@ float clear=0.;if(depth<.999){float reef=wg(g,210.,vec2(0.),gx,gy).b+wg(g,57.,ve
 vec3 sandy=mix(shallow,shallow*1.35+vec3(.05,.06,.035),smoothstep(.2,.0,depth));
 diffuseColor.rgb=mix(deep*(1.+e1.b*.7),sandy,clear*clear*.8);
 float surf=0.;if(depth<.2)surf=(.45+.55*smoothstep(-.12,.3,b.b+c1.r*.6))*smoothstep(.1,.0,depth+.035*sin(depth*95.-seconds*1.1+b.r*7.)+c1.b*.05);
+surf*=surfs;
 float caps=smoothstep(.36,.62,(a.b+b.b*.9+c1.b*.6+d1.b*.35)*wind*.55+.06*wind)*smoothstep(.25,.6,depth)*mix(1.,.22,smoothstep(250.,1500.,dist));
 seaFoam=0.;if(surf+caps>.002){float froth=0.;if(caps>.002&&dist<1300.)froth=wg(g,4.1,vec2(.3,-.2),gx,gy).g*1.6;seaFoam=clamp(surf*(.55+d1.b*1.6+c1.r)+caps*(.35+d1.r*2.2+froth),0.,1.);}
 diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.8,.86,.87),seaFoam);`,
@@ -100,7 +103,7 @@ diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.8,.86,.87),seaFoam);`,
       )
       .replace(
         '#include <normal_fragment_maps>',
-        `vec2 tilt=a.rg*.34+b.rg*.42+c1.rg*.4*(.4+.6*nearMix)+d1.rg*.34*nearMix+e1.rg*.1;tilt*=(.42+.34*wind)*mix(.4,1.,smoothstep(0.,.3,depth));
+        `vec2 tilt=a.rg*.34+b.rg*.42+c1.rg*.4*(.4+.6*nearMix)+d1.rg*.34*nearMix+e1.rg*.1;if(surfs<.9)tilt*=mix(1.,.4,smoothstep(150.,900.,dist));tilt*=(.42+.34*wind)*mix(.4,1.,smoothstep(0.,.3,depth));
 // Facets that would mirror the underside of the sky are hidden behind nearer waves at grazing angles.
 vec3 toEye=normalize(cameraPosition-vSea);tilt*=clamp(toEye.y*2.6+.2,.2,1.);float lean=dot(tilt,toEye.xz);lean+=toEye.y*.4;tilt-=toEye.xz*.5*(lean-sqrt(lean*lean+.02*toEye.y*toEye.y+.0002))/max(.2,dot(toEye.xz,toEye.xz));
 normal=normalize((viewMatrix*vec4(normalize(vec3(-tilt.x,1.,-tilt.y)),0.)).xyz);`,
@@ -112,15 +115,22 @@ normal=normalize((viewMatrix*vec4(normalize(vec3(-tilt.x,1.,-tilt.y)),0.)).xyz);
   // After the land, ships and buildings, so hidden water is never shaded.
   mesh.renderOrder = 900
   material.addEventListener('dispose', () => waves.dispose())
+  const murk = new T.Color()
   const update = (t: number, eye: T.Vector3, sky: Sky) => {
     mesh.position.set(Math.round(eye.x / 4) * 4, -0.4, Math.round(eye.z / 4) * 4)
     u.seconds.value = t
-    u.wind.value = sky.state.preset.wind
+    u.wind.value = sky.state.preset.wind * (town === undefined ? 1 : 0.5)
     u.mist.value = { day: 0.4, dusk: 0.6, night: 0.6, storm: 0.94 }[sky.state.name]
     // The painted sky is darker than its light map in bad weather and at night; mirror what is seen.
     material.envMapIntensity = 0.6 + 0.55 * Math.min(1, sky.state.preset.sky_)
     u.deep.value.set(sky.state.preset.deep)
     u.shallow.value.set(sky.state.preset.shallow)
+    if (town !== undefined)
+      for (const c of [u.deep.value, u.shallow.value]) {
+        // Silt and depth: towards the olive-grey of its own brightness
+        const l = c.r * 0.25 + c.g * 0.6 + c.b * 0.15
+        c.lerp(murk.setRGB(l * 0.98, l * 1.06, l * 0.92), 1 - town)
+      }
   }
   return { mesh, update }
 }

@@ -1,182 +1,125 @@
-/** Six kinds of low-polygon tree, instanced in tiles, with a plainer crown in the distance. */
+/** Six kinds of tree with crowns of scanned leaves, instanced in tiles and thinned smoothly with distance. */
 import * as T from 'three'
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import type { Context } from '../contract'
 import { random } from '../util'
+import { makeForms } from './foliage'
+import { leafMaterial, leafShadow, type Shared } from './foliage-shader'
 import type { Layout } from './plan'
 
-const TILE = 700,
-  NEAR = 1100
+const TILE = 500
+/** How much of each species' colour comes from the city's palette */
+const TINT = [0.3, 0.3, 0.25, 0.3, 1, 0.3]
 
-/** Colours a part, darker underneath so crowns read as round without extra light. */
-function part(g: T.BufferGeometry, colour: [number, number, number], shade = 0.45) {
-  const flat = g.index ? g.toNonIndexed() : g
-  flat.deleteAttribute('uv')
-  flat.computeBoundingBox()
-  const { min, max } = flat.boundingBox!,
-    p = flat.getAttribute('position'),
-    c = new Float32Array(p.count * 3)
-  for (let i = 0; i < p.count; i++) {
-    const k = 1 - shade + (shade * (p.getY(i) - min.y)) / Math.max(0.01, max.y - min.y)
-    c.set([colour[0] * k, colour[1] * k, colour[2] * k], i * 3)
-  }
-  flat.setAttribute('color', new T.BufferAttribute(c, 3))
-  return flat
-}
-/** A lumpy ball */
-function clump(r: number, x: number, y: number, z: number, seed: number, squash = 1) {
-  const g = new T.IcosahedronGeometry(r, 0),
-    p = g.getAttribute('position'),
-    rnd = random(seed),
-    bumps = new Map<string, number>()
-  for (let i = 0; i < p.count; i++) {
-    const key = `${p.getX(i).toFixed(2)},${p.getY(i).toFixed(2)},${p.getZ(i).toFixed(2)}`
-    const k = bumps.get(key) ?? 0.8 + rnd() * 0.42
-    bumps.set(key, k)
-    p.setXYZ(i, p.getX(i) * k, p.getY(i) * k * squash, p.getZ(i) * k)
-  }
-  g.translate(x, y, z)
-  g.computeVertexNormals()
-  return g
-}
-const trunk = (h: number, r: number) => {
-  const g = new T.CylinderGeometry(r * 0.6, r, h, 5, 1, true)
-  g.translate(0, h / 2, 0)
-  return part(g, [0.95, 0.5, 0.34], 0.3)
-}
-const white: [number, number, number] = [1, 1, 1]
-const cone = (r: number, h: number, y: number, sides = 7) => {
-  const g = new T.ConeGeometry(r, h, sides, 1, true)
-  g.translate(0, y + h / 2, 0)
-  return part(g, white, 0.55)
-}
-function palm() {
-  const out = [trunk(8.4, 0.32)],
-    pos: number[] = []
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * Math.PI * 2 + 0.3,
-      c = Math.cos(a),
-      s = Math.sin(a),
-      rise = i % 2 ? 1.1 : 0.4
-    const at = (r: number, y: number, side: number) => [c * r - s * side, y, s * r + c * side]
-    const base = [0, 8.4, 0],
-      midL = at(2.1, 8.4 + rise, 0.75),
-      midR = at(2.1, 8.4 + rise, -0.75),
-      tip = at(4.3, 7.5 + rise * 0.4, 0)
-    pos.push(...base, ...midR, ...midL, ...midL, ...midR, ...tip)
-  }
-  const leaves = new T.BufferGeometry()
-  leaves.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
-  leaves.computeVertexNormals()
-  out.push(part(leaves, white, 0.25))
-  return out
-}
-/** Index matches Species in plan.ts: broad, pine, palm, cypress, blossom, scrub. */
-function shapes(): { near: T.BufferGeometry; far: T.BufferGeometry }[] {
-  const broad = (seed: number) => [
-    trunk(3.4, 0.36),
-    part(clump(2.9, 0, 5.3, 0, seed, 0.85), white),
-    part(clump(2.1, 1.7, 4.4, 0.7, seed + 1), white),
-    part(clump(1.9, -1.3, 4.6, -1.2, seed + 2), white),
-    part(clump(1.6, -0.4, 6.9, 0.6, seed + 3), white, 0.25),
-  ]
-  const lists = [
-    broad(3),
-    [trunk(2.6, 0.32), cone(2.9, 4.4, 1.9), cone(2.3, 3.8, 3.9), cone(1.6, 3.4, 5.9)],
-    palm(),
-    [trunk(1.4, 0.22), part(clump(1.3, 0, 4.9, 0, 9, 3.1), white, 0.5)],
-    broad(21),
-    [part(clump(1.6, 0, 1, 0, 11, 0.7), white), part(clump(1, 1.3, 0.7, 0.4, 12, 0.7), white)],
-  ]
-  const far = [
-    part(clump(3.4, 0, 4.8, 0, 3, 0.9), white),
-    cone(2.8, 8, 1.4, 5),
-    part(clump(2.8, 0, 8.4, 0, 5, 0.35), white, 0.2),
-    part(clump(1.3, 0, 4.9, 0, 9, 3.1), white, 0.5),
-    part(clump(3.4, 0, 4.8, 0, 21, 0.9), white),
-    part(clump(1.9, 0, 0.9, 0, 11, 0.7), white),
-  ]
-  return lists.map((list, i) => {
-    const near = mergeGeometries(list)!
-    list.forEach((g) => g.dispose())
-    return { near, far: far[i] }
-  })
-}
-
-export function makeVegetation(plan: Layout) {
+export function makeVegetation(plan: Layout, ctx: Context) {
   const root = new T.Group()
   root.name = 'trees'
-  const forms = shapes()
-  const time = { value: 0 }
-  const material = new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide })
-  material.onBeforeCompile = (s) => {
-    s.uniforms.treeTime = time
-    s.vertexShader = s.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform float treeTime;')
-      .replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>
-#ifdef USE_INSTANCING
-vec3 at=instanceMatrix[3].xyz;float sway=sin(treeTime*1.3+at.x*.07+at.z*.11)*.018+sin(treeTime*2.7+at.x*.23)*.007;transformed.xz+=sway*max(0.,position.y-1.5);
-#endif`,
-      )
+  const forms = makeForms()
+  const shared: Shared = {
+    treeTime: { value: 0 },
+    treeEye: { value: new T.Vector3(0, 600, 0) },
+    treeFocal: { value: 2 },
+    treeSun: { value: ctx.sky.state.direction },
+    treeNor: { value: null },
+    treeFine: { value: new T.Vector2(44, 0.28) },
   }
+  const own: T.Texture[] = []
+  const atlas = (name: string) => {
+    const t = ctx.assets.material[name].clone()
+    t.wrapS = t.wrapT = T.ClampToEdgeWrapping
+    t.anisotropy = 4
+    own.push(t)
+    return t
+  }
+  shared.treeNor.value = atlas('tree_leaves_nor')
+  const map = atlas('tree_leaves_col')
+  const material = leafMaterial(map, shared),
+    shadow = leafShadow(map, shared)
+
   const tiles = new Map<string, number[]>()
   const data = plan.trees
   for (let i = 0; i < data.length; i += 6) {
-    const key = `${data[i + 4]}:${Math.floor(data[i] / TILE)}:${Math.floor(data[i + 2] / TILE)}`
+    const shape = Math.floor(data[i + 5] * 977) % 2
+    const key = `${data[i + 4]}:${shape}:${Math.floor(data[i] / TILE)}:${Math.floor(data[i + 2] / TILE)}`
     const list = tiles.get(key)
     list ? list.push(i) : tiles.set(key, [i])
   }
-  const colours = plan.palette.trees.map((c) => new T.Color(c))
+  // Palette greens are painted colours; only their hue is carried over to the real leaves.
+  const colours = plan.palette.trees.map((c, species) => {
+    const tint = new T.Color(c)
+    if (species !== 4)
+      tint.multiplyScalar(1 / Math.max(0.02, tint.r * 0.2126 + tint.g * 0.7152 + tint.b * 0.0722))
+    return new T.Color(1, 1, 1).lerp(tint, TINT[species])
+  })
   const m4 = new T.Matrix4(),
     q = new T.Quaternion(),
     up = new T.Vector3(0, 1, 0),
     pos = new T.Vector3(),
     size = new T.Vector3(),
     tone = new T.Color()
-  const groups: { near: T.InstancedMesh; far: T.InstancedMesh; x: number; z: number }[] = []
+  type Group = { mesh: T.InstancedMesh; levels: T.BufferGeometry[]; keep: number[]; box: T.Box3 }
+  const groups: Group[] = []
+  const note = (_: T.WebGLRenderer, __: T.Scene, camera: T.Camera) => {
+    if (camera instanceof T.PerspectiveCamera) shared.treeFocal.value = camera.projectionMatrix.elements[5]
+  }
   for (const [key, list] of tiles) {
-    const species = +key.split(':')[0]
-    const near = new T.InstancedMesh(forms[species].near, material, list.length)
-    let x = 0,
-      z = 0
+    const [species, shape] = key.split(':').map(Number)
+    const form = forms[species][shape]
+    const mesh = new T.InstancedMesh(form.levels[0], material, list.length)
+    const box = new T.Box3()
     list.forEach((i, k) => {
       const s = data[i + 3],
-        t = data[i + 5]
+        t = data[i + 5],
+        rnd = random(Math.floor(t * 1e7) + 1)
       pos.set(data[i], data[i + 1] - 0.15, data[i + 2])
-      x += pos.x
-      z += pos.z
-      m4.compose(pos, q.setFromAxisAngle(up, t * 6.283), size.set(s, s * (0.85 + ((t * 7) % 1) * 0.35), s))
-      near.setMatrixAt(k, m4)
-      tone.copy(colours[species]).offsetHSL(((t * 13) % 1) * 0.04 - 0.02, 0, ((t * 31) % 1) * 0.1 - 0.05)
-      near.setColorAt(k, tone)
+      box.expandByPoint(pos)
+      const wide = s * (0.88 + rnd() * 0.26)
+      m4.compose(pos, q.setFromAxisAngle(up, t * 6.283), size.set(wide, s * (0.82 + rnd() * 0.38), wide))
+      mesh.setMatrixAt(k, m4)
+      mesh.setColorAt(k, tone.copy(colours[species]).offsetHSL(0, 0, species === 4 ? rnd() * 0.08 - 0.04 : 0))
     })
-    const far = new T.InstancedMesh(forms[species].far, material, list.length)
-    far.instanceMatrix = near.instanceMatrix
-    far.instanceColor = near.instanceColor
-    near.computeBoundingSphere()
-    far.boundingSphere = near.boundingSphere
-    near.castShadow = near.receiveShadow = true
-    near.name = far.name = 'trees'
-    near.renderOrder = far.renderOrder = -11
-    far.visible = false
-    root.add(near, far)
-    groups.push({ near, far, x: x / list.length, z: z / list.length })
+    mesh.computeBoundingSphere()
+    mesh.castShadow = mesh.receiveShadow = true
+    mesh.customDepthMaterial = shadow
+    mesh.name = 'trees'
+    mesh.renderOrder = -11
+    mesh.onBeforeRender = note
+    // Half the sprays, a little larger, are enough for a shadow.
+    let full = 0
+    mesh.onBeforeShadow = (_r, _o, _c, _s, g) => {
+      full = g.drawRange.count
+      const fixed = Math.min(full, g.userData.fixed as number)
+      g.drawRange.count = fixed + Math.ceil((full - fixed) / 12) * 6
+    }
+    mesh.onAfterShadow = (_r, _o, _c, _s, g) => {
+      g.drawRange.count = full
+    }
+    root.add(mesh)
+    groups.push({ mesh, levels: form.levels, keep: form.keep, box })
   }
   return {
     root,
-    update(seconds: number, eye: T.Vector3) {
-      time.value = seconds
+    update(seconds: number, eye: T.Vector3, lean = false) {
+      const fine = shared.treeFine.value.set(lean ? 24 : 44, lean ? 0.16 : 0.28)
+      shared.treeTime.value = seconds
+      shared.treeEye.value.copy(eye)
       for (const g of groups) {
-        const close = Math.hypot(g.x - eye.x, eye.y * 0.8, g.z - eye.z) < NEAR
-        g.near.visible = close
-        g.far.visible = !close
+        // Enough sprays for the nearest tree of the tile; the shader does the smooth part.
+        const need = T.MathUtils.clamp(
+          (shared.treeFocal.value * fine.x) / Math.max(1, g.box.distanceToPoint(eye)),
+          fine.y,
+          1,
+        )
+        let level = g.keep.length - 1
+        while (level > 0 && g.keep[level] < need + 0.02) level--
+        g.mesh.geometry = g.levels[level]
       }
     },
     dispose() {
-      for (const g of groups) (g.near.dispose(), g.far.dispose())
-      forms.forEach((f) => (f.near.dispose(), f.far.dispose()))
+      for (const g of groups) g.mesh.dispose()
+      forms.flat().forEach((f) => f.levels.forEach((g) => g.dispose()))
+      own.forEach((t) => t.dispose())
       material.dispose()
+      shadow.dispose()
     },
   }
 }

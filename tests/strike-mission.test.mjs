@@ -180,6 +180,15 @@ test('empty racks are refilled by half after a wait, and never while a shot is i
   assert.equal(resupply(1, false), 'filled')
   assert.deepEqual(ammo, { cannon: 90, missile: 5, bomb: 2 })
 })
+test('in the back seat each weapon is refilled by itself', () => {
+  const ammo = { cannon: 100, missile: 12, bomb: 10 },
+    resupply = makeResupply(ammo, 20, true)
+  Object.assign(ammo, { missile: 0 })
+  assert.equal(resupply(1, false), 'empty')
+  for (let i = 0; i < 18; i++) assert.equal(resupply(1, true), null)
+  assert.equal(resupply(1, false), 'filled')
+  assert.deepEqual(ammo, { cannon: 100, missile: 6, bomb: 10 })
+})
 for (const id of ['lantern', 'shadow'])
   test(`${stories[id].name} can be won, using its own radio lines and goals`, () => {
     const m = makeMission('normal', 'jet', false, stories[id]),

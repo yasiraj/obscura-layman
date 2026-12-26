@@ -731,7 +731,7 @@ export function makeHud(host: HTMLElement): Hud {
   const riskRadius = new Label('detail')
   const risk = h('div', 'risk drone-only', riskWord.el, h('span', '', riskCount.el), riskRadius.el)
   const alarm = h('div', 'alarm jet-only', 'Missile')
-  const toasts = Array.from({ length: 3 }, () => ({ el: h('li'), left: 0 }))
+  const toasts = Array.from({ length: 3 }, () => ({ el: h('li'), left: 0, text: '', count: 0 }))
   const toastList = h('ul', 'toasts', ...toasts.map((t) => t.el))
   toastList.setAttribute('role', 'status')
   const flight = h('section', 'flight', left, right, corner, bottom, risk, alarm, toastList)
@@ -2034,9 +2034,13 @@ export function makeHud(host: HTMLElement): Hud {
       capText.set(l.text)
     },
     toast(message, tone = 'info', seconds = 3) {
-      const t = oldest(toasts)
+      // The same news again counts up on the line already showing instead of filling the list.
+      const same = toasts.find((x) => x.left > 0 && x.text === message)
+      const t = same ?? oldest(toasts)
+      t.count = same ? t.count + 1 : 1
+      t.text = message
       t.left = seconds
-      t.el.textContent = message
+      t.el.textContent = t.count > 1 ? `${message}  ×${t.count}` : message
       t.el.dataset.state = tone
       t.el.style.opacity = '1'
       t.el.hidden = false

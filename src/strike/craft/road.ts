@@ -1243,6 +1243,7 @@ export function car(kind: string): Style {
     skin: sheet.textures(),
     half: [s.half(0)[0] + 0.05, s.H / 2, E],
     parts,
+    ground: true,
     dirt: [0.1, 0.55, 1.7, 0.95],
     bump: 0.8,
     animate: roll(s.R, [1, 2, 3, 4], parts),
@@ -1484,6 +1485,7 @@ export function scooter(): Style {
     skin: sheet.textures(),
     half: [0.36, 0.8, 0.95],
     parts,
+    ground: true,
     dirt: [0.15, 0.3, 4, 0.8],
     animate: roll(R, [1, 2], parts, 1),
   }

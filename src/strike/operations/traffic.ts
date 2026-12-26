@@ -61,7 +61,7 @@ export function makeTraffic(
   const beside = spots.filter((i) => o.route.some((p) => near(i, p) < 130))
   let length = 0
   roads.links.forEach((list, i) => list.forEach((j) => j > i && (length += near(i, roads.nodes[j]))))
-  const count = spots.length ? Math.min(o.count ?? 30, Math.floor(length / 45)) : 0
+  const count = spots.length ? Math.min(o.count ?? 44, Math.floor(length / 45)) : 0
 
   const cars: Car[] = []
   const free = (x: number, z: number, self: Vehicle) =>

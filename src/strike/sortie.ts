@@ -84,13 +84,18 @@ export async function makeSortie(
   }
   const full = { ...ammo }
   const ready: Record<Weapon, number> = { cannon: 1, missile: 1, bomb: 1 }
-  const resupply = makeResupply(ammo)
+  const resupply = makeResupply(ammo, 20, wso)
   function rearm(dt: number) {
     const news = resupply(
       dt,
       combat.shots.some((s) => s.from === 'friendly' && s.weapon !== 'cannon' && s.alive),
     )
-    if (news === 'empty') hud.toast('Out of missiles and bombs. More in 20 seconds', 'warn', 5)
+    if (news === 'empty')
+      hud.toast(
+        wso ? 'That weapon is empty. More in 20 seconds' : 'Out of missiles and bombs. More in 20 seconds',
+        'warn',
+        5,
+      )
     if (news === 'filled') hud.toast('Rearmed with half a load', 'good', 4)
   }
   let weapon = 1,

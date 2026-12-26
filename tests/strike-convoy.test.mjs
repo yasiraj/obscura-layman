@@ -177,7 +177,12 @@ test('no vehicles for free play, and never more than five; extras are removed', 
   for (const kind of ['aid', 'evac', 'repair', 'security', 'courier']) {
     const { convoy } = build({ kind, count: 9 })
     assert.equal(convoy.units.length, 5)
-    assert.ok(convoy.units[0].craft.root.children.length > 10)
+    // Both side stripes, the light bar's foot and two lamps, and the headlight pool
+    for (const u of convoy.units) {
+      const names = u.craft.root.children.map((o) => o.name)
+      assert.equal(names.filter((n) => n === 'livery').length, 5)
+      assert.equal(names.filter((n) => n === 'headlights').length, 1)
+    }
     convoy.dispose()
     assert.ok(convoy.units.every((u) => u.craft.root.children.length === 0))
   }

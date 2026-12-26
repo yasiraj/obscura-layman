@@ -29,7 +29,10 @@ export function surface(skin: Skin, size: number, dirt: [number, number, number,
     uDirt: { value: new T.Vector4(...dirt) },
     uLamp: { value: new Float32Array(6) },
   }
-  const material = new T.MeshStandardMaterial({
+  // Clear coat carries the sky's reflection over the paint; it is masked off rubber, dust and burns below.
+  const material = new T.MeshPhysicalMaterial({
+    clearcoat: 1,
+    clearcoatRoughness: 0.07,
     map: skin.map,
     bumpMap: skin.data,
     bumpScale: bump,
@@ -45,11 +48,11 @@ export function surface(skin: Skin, size: number, dirt: [number, number, number,
       .replace(
         '#include <common>',
         `#include <common>
-attribute vec4 surf;attribute float part;uniform mat4 uPart[${PARTS}];uniform float uHurt,uSize;varying vec4 vSurf;varying vec3 vObj;${noise}`,
+attribute vec4 surf;attribute float part;uniform mat4 uPart[${PARTS}];uniform float uHurt,uSize;varying vec4 vSurf;varying vec3 vObj,vFace;${noise}`,
       )
       .replace(
         '#include <beginnormal_vertex>',
-        `#include <beginnormal_vertex>\nmat4 rig=uPart[int(part+.5)];objectNormal=mat3(rig)*objectNormal;`,
+        `#include <beginnormal_vertex>\nmat4 rig=uPart[int(part+.5)];vFace=objectNormal;objectNormal=mat3(rig)*objectNormal;`,
       )
       .replace(
         '#include <begin_vertex>',
@@ -62,22 +65,40 @@ transformed+=(vec3(vn(q),vn(q+17.3),vn(q+31.7))-.5)*uSize*.05*k+(vec3(vn(q*4.),v
       .replace(
         '#include <common>',
         `#include <common>
-uniform float uHurt,uSize;uniform vec3 uTint;uniform vec4 uDirt;uniform float uLamp[6];varying vec4 vSurf;varying vec3 vObj;${noise}`,
+uniform float uHurt,uSize;uniform vec3 uTint;uniform vec4 uDirt;uniform float uLamp[6];varying vec4 vSurf;varying vec3 vObj,vFace;${noise}`,
       )
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
 vec3 dt=texture2D(bumpMap,vBumpMapUv).rgb;
 diffuseColor.rgb*=mix(vec3(1.),uTint,dt.b*vSurf.w);
+// Real paint is greyer than a colour picker, and even white only returns about two thirds of the light.
+float lum=dot(diffuseColor.rgb,vec3(.3,.6,.1));
+diffuseColor.rgb=mix(diffuseColor.rgb,vec3(lum),.16)*min(1.,.6/max(lum,.001));
 float rough=vSurf.x*dt.g,metal=vSurf.y;
 vec3 np=vObj*uDirt.z;
 // Dirt finer than a pixel is left out.
 float px=length(fwidth(np)),grime=vn(np)*.5+(px<.5?vn(np*3.1)*.3:.15)+(px<.12?vn(np*vec3(11.,7.,11.))*.2:.1);
 diffuseColor.rgb*=1.+(grime-.5)*uDirt.x;
 rough=clamp(rough+(grime-.5)*uDirt.x*.45*smoothstep(.02,.3,rough),.03,1.);
-if(uDirt.y>0.){float dust=smoothstep(uDirt.y,0.,vObj.y)*(.35+.65*grime);dust*=dust;
-diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.17,.145,.115),dust*.75);rough=mix(rough,.95,dust);}
 float glassy=1.-smoothstep(.1,.16,vSurf.x*dt.g);
+float dirty=0.;
+if(uDirt.y>0.){
+// Road film thickens towards the sills, mud is thrown in blots behind that, and dust settles on flat tops.
+float wide=vn(vObj*vec3(2.3,4.,1.1)),dust=smoothstep(uDirt.y*1.8,uDirt.y*.2,vObj.y+(wide-.5)*.45)*(.45+.55*grime);
+float mud=px<.3?smoothstep(.62,.8,vn(vObj*vec3(13.,17.,7.))*.6+wide*.4)*smoothstep(uDirt.y*1.4,uDirt.y*.3,vObj.y):0.;
+float side=1.-abs(vFace.y);
+float run=vn(vec3(vObj.x*11.,vObj.y*.7,vObj.z*11.));
+diffuseColor.rgb*=1.-side*smoothstep(.45,.9,run)*.13*step(px,.4)*(1.-glassy);
+float top=smoothstep(.75,.98,vFace.y)*(.04+.2*wide)*(1.-glassy);
+dirty=clamp(dust*.8+mud*.6+top,0.,.88)*(1.-glassy*.6);
+diffuseColor.rgb=mix(diffuseColor.rgb,mix(vec3(.19,.16,.12),vec3(.075,.058,.042),mud),dirty);rough=mix(rough,.93,dirty);}
+// Where a panel turns sharply the paint chips to primer and the corner catches more light.
+float bend=length(fwidth(normalize(vFace)))/max(length(fwidth(vObj)),1e-4);
+float worn=smoothstep(5.,18.,bend)*step(vSurf.x,.6)*(1.-glassy)*step(px,.25);
+diffuseColor.rgb*=1.+worn*.16;
+diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.13,.12,.11),worn*smoothstep(.66,.74,vn(vObj*37.)));
+if(glassy>.5){diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.09,.14,.17),.45);rough=.035;metal=max(metal,.34);}
 float burn=0.;
 if(uHurt>.02){vec3 q=vObj*7./uSize;
 // Fire spreads outward from one seat of damage, broken up by noise at three scales.
@@ -97,6 +118,18 @@ diffuseColor.rgb=mix(diffuseColor.rgb,soot,smoothstep(.2,1.,burn)*.97);
 rough=mix(rough,.94,burn);metal*=1.-burn*.8;}
 if(!gl_FrontFacing&&vSurf.x*dt.g>.1)diffuseColor.rgb*=.45;`,
       )
+      .replace(
+        '#include <clearcoat_normal_fragment_maps>',
+        `#include <clearcoat_normal_fragment_maps>
+// Orange peel: the faint ripple of sprayed paint, only where it is bigger than a pixel.
+{vec3 p=vObj*34.;if(length(fwidth(p))<.7)clearcoatNormal=normalize(clearcoatNormal+(vec3(vn(p),vn(p+5.),vn(p+9.))-.5)*.05);}`,
+      )
+      .replace(
+        '#include <lights_physical_fragment>',
+        `#include <lights_physical_fragment>
+material.clearcoat*=step(vSurf.x,.6)*(1.-burn)*(1.-dirty);
+material.clearcoatRoughness=clamp(material.clearcoatRoughness+(grime-.5)*.09,.03,.3);`,
+      )
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=rough;')
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor=metal;')
       .replace(
@@ -109,8 +142,14 @@ if(kind>0){float g=uLamp[kind];
 if(kind==4)totalEmissiveRadiance+=vec3(1.,.2,.035)*g*g*(.12+.5*pow(abs(dot(normal,normalize(vViewPosition))),2.))*(.6+.8*vn(vObj*9.));
 else totalEmissiveRadiance+=vColor.rgb*vColor.rgb*g*alive;}`,
       )
+      // Heat for the infrared camera travels as a negative alpha: engines and brakes low down, fire hottest.
+      .replace(
+        '#include <dithering_fragment>',
+        `#include <dithering_fragment>
+gl_FragColor.a=-(.3+.45*smoothstep(1.3,.25,vObj.y)+.25*vn(vObj*1.7)-.2*glassy+burn*.6);`,
+      )
   }
-  material.customProgramCacheKey = () => 'strike-craft'
+  material.customProgramCacheKey = () => 'strike-craft-coat'
   return { material, uniforms }
 }
 
@@ -174,4 +213,120 @@ export function blur() {
     depthWrite: false,
     side: T.DoubleSide,
   })
+}
+
+/** A soft dark patch under a parked or driving vehicle. The sun's shadow alone leaves it floating at range. */
+let contact: { geometry: T.PlaneGeometry; material: T.MeshBasicMaterial; users: number } | null = null
+export function contactShadow() {
+  if (!contact) {
+    const n = 64,
+      data = new Uint8Array(n * n * 4)
+    for (let y = 0; y < n; y++)
+      for (let x = 0; x < n; x++) {
+        // Distance outside a rounded rectangle that covers the middle two thirds.
+        const u = Math.max(0, Math.abs(((x + 0.5) / n) * 2 - 1) - 0.5),
+          v = Math.max(0, Math.abs(((y + 0.5) / n) * 2 - 1) - 0.62)
+        const a = Math.max(0, 1 - Math.hypot(u / 0.5, v / 0.38))
+        data.set([0, Math.round(255 * a ** 1.6), 0, 255], (y * n + x) * 4)
+      }
+    const map = new T.DataTexture(data, n, n)
+    map.magFilter = T.LinearFilter
+    map.minFilter = T.LinearMipmapLinearFilter
+    map.generateMipmaps = true
+    map.needsUpdate = true
+    contact = {
+      geometry: new T.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
+      material: new T.MeshBasicMaterial({
+        color: '#000000',
+        alphaMap: map,
+        transparent: true,
+        opacity: 0.72,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      }),
+      users: 0,
+    }
+  }
+  const held = contact
+  held.users++
+  return {
+    mesh: new T.Mesh(held.geometry, held.material),
+    release() {
+      if (--held.users > 0) return
+      held.geometry.dispose()
+      held.material.alphaMap!.dispose()
+      held.material.dispose()
+      if (contact === held) contact = null
+    },
+  }
+}
+
+/** The thin haze a small piston engine drags behind it, with a sun glint that stays a few pixels wide. */
+export function wake(at: [number, number, number], length: number, width: number) {
+  const pos: number[] = [],
+    uv: number[] = [],
+    ix: number[] = []
+  // Two crossed ribbons, so it reads from above and from the side.
+  for (const [ax, ay] of [
+    [1, 0],
+    [0, 1],
+  ]) {
+    const o = pos.length / 3
+    for (let i = 0; i <= 8; i++) {
+      const t = i / 8,
+        w = width * (0.25 + t * 1.6)
+      for (const q of [-1, 1]) {
+        pos.push(at[0] + ax * w * q, at[1] + ay * w * q, at[2] + t * length)
+        uv.push(q, t)
+      }
+      if (i) ix.push(o + i * 2 - 2, o + i * 2 - 1, o + i * 2, o + i * 2, o + i * 2 - 1, o + i * 2 + 1)
+    }
+  }
+  const geometry = new T.BufferGeometry()
+  geometry.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
+  geometry.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
+  geometry.setIndex(ix)
+  const time = { value: 0 }
+  const smoke = new T.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: T.DoubleSide,
+    uniforms: { time },
+    // The haze wanders further from the straight line the longer it has hung there.
+    vertexShader: `uniform float time;varying vec2 q;void main(){q=uv;vec3 p=position;
+p.x+=sin(uv.y*13.-time*5.)*uv.y*.55;p.y+=sin(uv.y*9.-time*4.+2.)*uv.y*.4;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);}`,
+    fragmentShader: `uniform float time;varying vec2 q;void main(){
+float puff=.72+.28*sin(q.y*19.-time*23.+q.x*3.)*sin(q.y*7.-time*11.);
+float a=(1.-q.x*q.x)*pow(max(0.,1.-q.y),1.3)*smoothstep(0.,.05,q.y)*puff*.66;
+gl_FragColor=vec4(vec3(.78,.76,.72),a);
+#include <colorspace_fragment>
+}`,
+  })
+  const spark = new T.BufferGeometry()
+  spark.setAttribute('position', new T.Float32BufferAttribute(at, 3))
+  const glint = new T.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: T.AdditiveBlending,
+    uniforms: { time },
+    vertexShader: `uniform float time;varying float k;void main(){vec4 v=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*v;
+k=.55+.45*pow(.5+.5*sin(time*9.+modelMatrix[3].x*.13),6.);gl_PointSize=mix(3.,10.,smoothstep(40.,300.,-v.z));}`,
+    fragmentShader: `varying float k;void main(){float r=length(gl_PointCoord*2.-1.);float a=max(0.,1.-r);gl_FragColor=vec4(vec3(1.,.78,.52)*min(1.,a*a*2.4)*k,1.);}`,
+  })
+  const trail = new T.Mesh(geometry, smoke),
+    point = new T.Points(spark, glint)
+  trail.name = 'wake'
+  trail.add(point)
+  return {
+    mesh: trail,
+    time,
+    dispose() {
+      geometry.dispose()
+      spark.dispose()
+      smoke.dispose()
+      glint.dispose()
+    },
+  }
 }

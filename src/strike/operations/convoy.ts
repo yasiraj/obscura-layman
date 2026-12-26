@@ -3,6 +3,7 @@
  * or jitter, and `at()` is exactly where they drive. Also runs the city's traffic and street life.
  */
 import * as T from 'three'
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { kerbRoom, LANE, makeChassis, makeVehicle, type Vehicle } from '../driving'
 import type { CraftName } from '../contract'
 import type { MetroCity } from '../metro/atlas'
@@ -200,39 +201,58 @@ type Car = {
   leanRate: number
 }
 
-/** Stripes, signs, roof gear, beacons and headlight pools, pressed onto whatever the body's shape is. */
+/** Stripes, signs, roof numbers, beacons and headlight pools, pressed onto whatever the body's shape is. */
 function dress(units: Unit[], kind: Themed) {
   const theme = themes[kind]
   const made: (T.BufferGeometry | T.Material | T.Texture)[] = []
   const meshes: T.Object3D[] = []
   const keep = <X extends T.BufferGeometry | T.Material | T.Texture>(x: X) => (made.push(x), x)
-  const band = keep(new T.MeshStandardMaterial({ color: theme.band, roughness: 0.42 }))
-  const dark = keep(new T.MeshStandardMaterial({ color: '#20242a', roughness: 0.7, metalness: 0.4 }))
-  const cargo = keep(new T.MeshStandardMaterial({ color: theme.paint, roughness: 0.65 }))
+  /** Paint and film on the bodywork: always just in front of the panel it lies on */
+  const film = (map: T.Texture | null, extra: T.MeshStandardMaterialParameters = {}) =>
+    keep(
+      new T.MeshStandardMaterial({
+        roughness: 0.42,
+        map,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+        ...extra,
+      }),
+    )
+  const drawn = (w: number, h: number, draw: (c: CanvasRenderingContext2D) => void) =>
+    typeof document === 'undefined' ? null : keep(canvasTexture(w, h, draw))
+  const band = film(null, { color: theme.band, vertexColors: true })
+  const dark = keep(new T.MeshStandardMaterial({ color: '#20242a', roughness: 0.6, metalness: 0.4 }))
   const lamps = [0, 1].map(() =>
-    keep(new T.MeshStandardMaterial({ color: theme.beacon, emissive: theme.beacon, roughness: 0.3 })),
+    keep(new T.MeshStandardMaterial({ color: theme.beacon, emissive: theme.beacon, roughness: 0.18 })),
   )
-  const sign =
-    typeof document === 'undefined'
-      ? null
-      : keep(
-          new T.MeshStandardMaterial({
-            roughness: 0.45,
-            map: keep(
-              canvasTexture(512, 96, (c) => {
-                c.fillStyle = theme.band
-                c.fillRect(0, 0, 512, 96)
-                c.fillStyle = theme.paint
-                c.font = '700 46px system-ui, sans-serif'
-                c.textAlign = 'center'
-                c.textBaseline = 'middle'
-                c.fillText(theme.label, 256, 50, 480)
-              }),
-            ),
-          }),
-        )
+  const letters = (c: CanvasRenderingContext2D, text: string, ink: string, x: number, y: number, w: number) => {
+    c.fillStyle = ink
+    c.textAlign = 'center'
+    c.textBaseline = 'middle'
+    c.fillText(text, x, y, w)
+  }
+  const board = drawn(1024, 192, (c) => {
+    c.fillStyle = theme.band
+    c.fillRect(0, 0, 1024, 192)
+    c.font = '700 92px system-ui, sans-serif'
+    letters(c, theme.label, theme.paint, 512, 100, 960)
+  })
+  const sign = board ? film(board) : null
+  /** Call sign on the roof, the way relief convoys mark themselves for aircraft */
+  const roofs = units.map((_, i) => {
+    const map = drawn(256, 256, (c) => {
+      c.fillStyle = theme.band
+      c.fillRect(0, 0, 256, 256)
+      c.fillStyle = theme.paint
+      c.fillRect(14, 14, 228, 228)
+      c.font = '800 176px system-ui, sans-serif'
+      letters(c, String(i + 1), theme.band, 128, 140, 200)
+    })
+    return map ? film(map) : null
+  })
   const block = keep(new T.BoxGeometry(1, 1, 1))
-  const plate = keep(new T.PlaneGeometry(1, 1))
+  const dome = keep(new RoundedBoxGeometry(1, 1, 1, 3, 0.32))
   // Light on the road, black (so invisible) towards every edge.
   const beam = keep(new T.PlaneGeometry(1, 1, 10, 12).rotateX(-Math.PI / 2))
   const at = beam.attributes.position,
@@ -269,60 +289,103 @@ function dress(units: Unit[], kind: Themed) {
       const hit = ray.intersectObject(body, true)[0]
       return hit ? root.worldToLocal(hit.point.clone()) : null
     }
-    const add = (
-      g: T.BufferGeometry,
-      m: T.Material,
-      w: number,
-      t: number,
-      d: number,
-      at: [number, number, number],
-    ) => {
+    const hang = (g: T.BufferGeometry, m: T.Material) => {
       const mesh = new T.Mesh(g, m)
-      mesh.scale.set(w, t, d)
-      mesh.position.set(...at)
       mesh.name = 'livery'
       root.add(mesh)
       meshes.push(mesh)
       return mesh
     }
-    const y = h.y * 0.82
+    const add = (g: T.BufferGeometry, m: T.Material, size: number[], at: number[]) => {
+      const mesh = hang(g, m)
+      mesh.scale.set(size[0], size[1], size[2])
+      mesh.position.set(at[0], at[1], at[2])
+    }
+    /** A patch `w` by `t` laid over the panels: every corner lands on the body, mirrors and handles skipped. */
+    const wrap = (
+      m: T.Material,
+      centre: T.Vector3,
+      right: T.Vector3,
+      up: T.Vector3,
+      w: number,
+      t: number,
+      nx: number,
+      ny: number,
+    ) => {
+      const out = right.clone().cross(up)
+      const depth: (number | null)[] = [],
+        flat: T.Vector3[] = []
+      for (let j = 0; j <= ny; j++)
+        for (let i = 0; i <= nx; i++) {
+          const p = centre
+            .clone()
+            .addScaledVector(right, (i / nx - 0.5) * w)
+            .addScaledVector(up, (j / ny - 0.5) * t)
+          flat.push(p)
+          const hit = touch(p.clone().addScaledVector(out, 3), out.clone().negate())
+          depth.push(hit ? hit.sub(p).dot(out) : null)
+        }
+      const known = depth.filter((q) => q !== null).sort((a, b) => a - b)
+      const usual = known[known.length >> 1] ?? 0
+      const pos: number[] = [],
+        uv: number[] = [],
+        shade: number[] = [],
+        index: number[] = []
+      flat.forEach((p, k) => {
+        const d = depth[k]
+        p.addScaledVector(out, (d === null || Math.abs(d - usual) > 0.22 ? usual : d) + 0.012)
+        pos.push(p.x, p.y, p.z)
+        const i = k % (nx + 1),
+          j = Math.floor(k / (nx + 1))
+        uv.push(i / nx, j / ny)
+        // Road dirt on the lower edge
+        const c = 0.8 + 0.2 * (j / ny) - 0.07 * ((i * 7 + units.indexOf(u) * 3) % 3)
+        shade.push(c, c, c)
+        if (i < nx && j < ny) index.push(k, k + 1, k + nx + 2, k, k + nx + 2, k + nx + 1)
+      })
+      const g = keep(new T.BufferGeometry())
+      g.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
+      g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
+      g.setAttribute('color', new T.Float32BufferAttribute(shade, 3))
+      g.setIndex(index)
+      g.computeVertexNormals()
+      hang(g, m)
+    }
+    const y = h.y * 0.82,
+      upward = new T.Vector3(0, 1, 0)
+    const boxy = theme.fleet[units.indexOf(u)] === 'truck' || theme.fleet[units.indexOf(u)] === 'van'
     for (const side of [-1, 1]) {
-      // Short lengths that each sit on the panel behind them.
-      for (let i = -5; i <= 5; i++) {
-        const z = (i / 5) * h.z * 0.78
-        const at = touch(new T.Vector3(side * (h.x + 2), y, z), new T.Vector3(-side, 0, 0))
-        const x = at ? at.x + side * 0.012 : side * h.x * 0.94
-        add(block, band, 0.02, h.y * 0.16, h.z * 0.158, [x, y, z])
-      }
-      if (sign) {
-        const at = touch(new T.Vector3(side * (h.x + 2), y + h.y * 0.34, h.z * 0.1), new T.Vector3(-side, 0, 0))
-        const w = h.z * 1.05
-        const m = add(plate, sign, w, w * 0.1875, 1, [
-          at ? at.x + side * 0.03 : side * h.x * 0.95,
-          y + h.y * 0.34,
-          h.z * 0.1,
-        ])
-        m.rotation.y = (side * Math.PI) / 2
+      const right = new T.Vector3(0, 0, -side)
+      wrap(band, new T.Vector3(side * h.x, y, 0), right, upward, h.z * 1.72, h.y * 0.15, 28, 2)
+      if (sign && boxy) {
+        const w = h.z * 0.98
+        wrap(sign, new T.Vector3(side * h.x, y + h.y * 0.36, h.z * 0.26), right, upward, w, w * 0.1875, 16, 3)
       }
     }
     const roof = (z: number) => touch(new T.Vector3(0, h.y * 2 + 3, z), new T.Vector3(0, -1, 0))?.y ?? h.y * 2
     const front = roof(-h.z * 0.16)
-    add(block, dark, h.x * 1.2, 0.07, 0.34, [0, front + 0.04, -h.z * 0.16])
+    // Low light bar: two clear domes on a black foot
+    add(block, dark, [h.x * 1.1, 0.05, 0.2], [0, front + 0.03, -h.z * 0.16])
     for (const side of [-1, 1])
-      add(block, lamps[side < 0 ? 0 : 1], h.x * 0.45, 0.14, 0.24, [
-        side * h.x * 0.33,
-        front + 0.14,
-        -h.z * 0.16,
-      ])
-    if (kind === 'repair' || kind === 'aid' || kind === 'evac') {
-      const back = roof(h.z * 0.4)
-      add(block, dark, h.x * 1.3, 0.05, h.z * 0.6, [0, back + 0.04, h.z * 0.4])
-      for (let i = 0; i < 3; i++)
-        add(block, i === 1 ? band : cargo, h.x * 0.95, 0.24, h.z * 0.15, [
-          0,
-          back + 0.19,
-          h.z * (0.22 + i * 0.18),
-        ])
+      add(
+        dome,
+        lamps[side < 0 ? 0 : 1],
+        [h.x * 0.5, 0.11, 0.24],
+        [side * h.x * 0.29, front + 0.105, -h.z * 0.16],
+      )
+    const tag = roofs[units.indexOf(u)]
+    if (tag) {
+      const w = Math.min(h.x * 1.25, h.z * 0.6)
+      wrap(
+        tag,
+        new T.Vector3(0, h.y * 2, h.z * 0.42),
+        new T.Vector3(1, 0, 0),
+        new T.Vector3(0, 0, -1),
+        w,
+        w,
+        10,
+        10,
+      )
     }
     const pool = new T.Mesh(beam, glow)
     pool.position.set(0, 0.07, -h.z)

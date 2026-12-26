@@ -102,7 +102,8 @@ export function makeEscortCamera(stage: Stage<MetroCity>, left: Element) {
       renderer.setRenderTarget(source)
       renderer.autoClear = true
       renderer.render(stage.scene, camera)
-      material.uniforms.gain.value = stage.look.exposure * (stage.sky.state.name === 'night' ? 2.05 : 1.02)
+      material.uniforms.gain.value =
+        stage.sky.state.preset.exposure * (stage.sky.state.name === 'night' ? 2.05 : 1.02)
     } finally {
       renderer.setRenderTarget(target)
       renderer.shadowMap.autoUpdate = auto
@@ -132,6 +133,8 @@ export function makeEscortCamera(stage: Stage<MetroCity>, left: Element) {
     const period = 1 / (post.quality === 'low' ? 8 : post.quality === 'high' ? 24 : 16)
     if (fresh || elapsed >= period) {
       record()
+      // The panel above grows and shrinks with its objectives.
+      area = glass.getBoundingClientRect()
       elapsed = fresh ? 0 : elapsed % period
     }
     renderer.getDrawingBufferSize(size)

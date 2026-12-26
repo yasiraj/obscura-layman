@@ -47,37 +47,93 @@ c+=texture2D(map,vUv+px).rgb+texture2D(map,vUv-px).rgb+texture2D(map,vUv+px*vec2
   )
   up.blending = T.AdditiveBlending
   up.transparent = true
+  /** Soft shade where surfaces meet, from the depth picture alone: once at the scale of rooms, once of streets. */
+  const shade = pass(
+    `uniform highp sampler2D depth;uniform mat4 back;uniform vec2 size;uniform float focal,near,far;varying vec2 vUv;
+float z(vec2 u){return near*far/(far-texture2D(depth,u).r*(far-near));}
+vec3 at(vec2 u){float d=z(u);vec4 p=back*vec4(u*2.-1.,1.,1.);return p.xyz/-p.z*d;}
+float ign(vec2 p){return fract(52.9829189*fract(dot(p,vec2(.06711056,.00583715))));}
+void main(){
+ float raw=texture2D(depth,vUv).r;vec3 p=at(vUv);float d=-p.z;
+ if(raw>=.99999||d>4200.){gl_FragColor=vec4(1.);return;}
+ vec2 px=1./size;
+ // The nearer neighbour on each side, so edges keep the surface they belong to.
+ vec3 l=p-at(vUv-vec2(px.x,0.)),r=at(vUv+vec2(px.x,0.))-p,b=p-at(vUv-vec2(0.,px.y)),t=at(vUv+vec2(0.,px.y))-p;
+ vec3 n=normalize(cross(abs(l.z)<abs(r.z)?l:r,abs(b.z)<abs(t.z)?b:t));
+ float turn=ign(gl_FragCoord.xy)*6.2831853,sum=0.;
+ for(int k=0;k<2;k++){
+  float world=k==0?2.6:11.,reach=min(world*focal/d,size.y*.09);
+  if(reach<1.5)continue;
+  float hit=0.;
+  for(int i=0;i<TAPS;i++){
+   float f=(float(i)+.5)/float(TAPS),a=turn+float(i)*2.3999632;
+   vec2 u=vUv+vec2(cos(a),sin(a))*max(1.2,sqrt(f)*reach)*px;
+   vec3 v=at(u)-p;float q=dot(v,v),c=dot(v,n)/sqrt(q+1e-4)-.06-.0009*d/world;
+   hit+=max(c,0.)*clamp(1.6-1.6*q/(world*world),0.,1.);
+  }
+  sum+=hit/float(TAPS)*(k==0?1.:1.5)*smoothstep(1.5,4.,reach);
+ }
+ gl_FragColor=vec4(max(1.-sum,.28),clamp(d/4200.,0.,1.),0.,1.);
+}`,
+    {
+      depth: { value: null },
+      back: { value: new T.Matrix4() },
+      size: { value: new T.Vector2() },
+      focal: { value: 1 },
+      near: { value: 1 },
+      far: { value: 1 },
+    },
+  )
+  /** Smooths the grain of the shade without carrying it across edges. */
+  const soften = pass(
+    `uniform sampler2D map;uniform vec2 px;varying vec2 vUv;
+void main(){vec2 m=texture2D(map,vUv).rg;float s=m.r,w=1.;
+for(int j=0;j<4;j++)for(int i=0;i<4;i++){vec2 q=texture2D(map,vUv+(vec2(i,j)-1.5)*px).rg;float k=max(0.,1.-abs(q.g-m.g)*(90./(m.g+.02)));s+=q.r*k;w+=k;}
+gl_FragColor=vec4(s/w,m.g,0.,1.);}`,
+    { map: { value: null }, px: { value: new T.Vector2() } },
+  )
+  let shadeRough: T.WebGLRenderTarget | null = null
+  let shadeSoft: T.WebGLRenderTarget | null = null
   const tone = pass(
-    `uniform sampler2D map,bloom;uniform float exposure,glow,sensor,seconds,damage,g,drops,aspect,metro;varying vec2 vUv;
+    `uniform sampler2D map,bloom,shadeMap;uniform float shadeOn;uniform float exposure,glow,sensor,seconds,damage,g,drops,aspect,metro;varying vec2 vUv;
 float hash(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
 vec3 film(vec3 x){x*=exposure*1.55;mat3 a=mat3(.59719,.076,.0284,.35458,.90834,.13383,.04823,.01566,.83777),b=mat3(1.60475,-.10208,-.00327,-.53108,1.10813,-.07276,-.07367,-.00605,1.07602);
 x=a*x;x=(x*(x+.0245786)-.000090537)/(x*(.983729*x+.4329510)+.238081);return clamp(b*x,0.,1.);}
 vec3 enc(vec3 c){return mix(c*12.92,1.055*pow(max(c,1e-5),vec3(1./2.4))-.055,step(.0031308,c));}
 void main(){vec2 uv=vUv;vec2 c=uv-.5;float r2=dot(c,c);
 if(drops>.01){vec2 q=uv*vec2(aspect,1.)*14.;q.y+=seconds*.35;vec2 i=floor(q),f=fract(q)-.5;float h=hash(i);vec2 o=(vec2(hash(i+3.),hash(i+7.))-.5)*.6;float d=length(f-o);float m=smoothstep(.16*h+.02,.0,d)*step(.62,h)*drops;uv-=(f-o)*m*.05;}
-vec3 x=texture2D(map,uv).rgb+texture2D(bloom,uv).rgb*glow;
+vec4 seen=texture2D(map,uv);vec3 x=seen.rgb;
+// Shade only what is dim or in the open light: lamps and lit windows keep their full strength.
+if(shadeOn>.5){float s=texture2D(shadeMap,uv).r,b=dot(x,vec3(.2126,.7152,.0722))*exposure;s=mix(s,1.,.55*smoothstep(1.,3.,b));x*=mix(vec3(s),vec3(1.),vec3(.03,.0,.0)*(1.-s));}
+x+=texture2D(bloom,uv).rgb*glow;
 vec3 o;
 if(sensor<.5){
  o=film(x);
  float l=dot(o,vec3(.2126,.7152,.0722));
- o=mix(vec3(l),o,mix(1.07,.84,metro));
+ o=mix(vec3(l),o,mix(1.07,.96,metro));
  o=mix(o,o*o*(3.-2.*o),.17);
  // Reserve amber for the sunlit tops. Cooler low values keep structure in the alleyways.
  if(metro>.5){
-   o*=mix(vec3(.8,.97,1.08),vec3(1.045,1.,.934),smoothstep(.045,.55,l));
-   o=o*.972+vec3(.003,.006,.008)*(1.-l);
+   o*=mix(vec3(.93,.99,1.05),vec3(1.02,1.,.975),smoothstep(.045,.55,l));
+   o=o*.985+vec3(.0015,.0025,.0035)*(1.-l);
  }
 }
 else{float l=dot(x,vec3(.25,.6,.15))*exposure;
- if(sensor<1.5){l=clamp((1.-exp(-l*.62))*1.42-.03,0.,1.);l=mix(l,l*l*(3.-2.*l),.5);o=vec3(l)*vec3(.96,1.,.98);}
- else{l=1.-exp(-l*7.);o=vec3(.12,.95,.55)*l+vec3(.0,.03,.015);}}
-o*=1.-r2*.72;
+ if(sensor<1.5&&metro>.5){
+  // Everything cold sits in a narrow band of greys; engines, bodies and fire stand clear of it.
+  float cold=1.-exp(-l*1.1),heat=clamp(-seen.a,0.,1.2);
+  l=.1+.52*pow(cold,.75)+.45*smoothstep(5.,22.,l);l=mix(l,.66+.3*heat+.1*(cold-.4),smoothstep(.0,.35,heat));l=min(l,1.);o=vec3(l*l*(1.55-.55*l))*vec3(.96,1.,.98);}
+ else if(sensor<1.5){l=clamp((1.-exp(-l*.62))*1.42-.03,0.,1.);l=mix(l,l*l*(3.-2.*l),.5);o=vec3(l)*vec3(.96,1.,.98);}
+ else{l=1.-exp(-l*7.);l=mix(l,smoothstep(.03,.82,l),.75*metro);o=vec3(.12,.95,.55)*l+vec3(.0,.03,.015);}}
+o*=1.-r2*mix(.72,.42,metro);
 o=mix(o,o*vec3(.35,.05,.04),clamp(damage*r2*2.7,0.,.8));
 o*=1.-smoothstep(.02,.32,r2)*clamp((g-5.5)*.24,0.,.85);
 gl_FragColor=vec4(enc(o),1.);}`,
     {
       map: { value: null },
       bloom: { value: null },
+      shadeMap: { value: null },
+      shadeOn: { value: 0 },
       exposure: { value: 1 },
       glow: { value: 0.12 },
       sensor: { value: 0 },
@@ -158,8 +214,9 @@ gl_FragColor=finish(o);}`,
     renderer.render(scene, camera)
   }
   function clear() {
-    for (const x of [main, toned, crisp, ...glow]) x?.dispose()
-    main = toned = crisp = null
+    main?.depthTexture?.dispose()
+    for (const x of [main, toned, crisp, shadeRough, shadeSoft, ...glow]) x?.dispose()
+    main = toned = crisp = shadeRough = shadeSoft = null
     glow = []
   }
   /** The scene is drawn at `width` by `height`; the canvas is `outWidth` by `outHeight`. */
@@ -170,6 +227,17 @@ gl_FragColor=finish(o);}`,
       type: T.HalfFloatType,
       samples: q === 'high' ? 4 : q === 'medium' ? 2 : 0,
     })
+    if (q !== 'low') {
+      main.depthTexture = new T.DepthTexture(width, height, T.UnsignedIntType)
+      const w = Math.max(2, width >> 1),
+        h = Math.max(2, height >> 1)
+      shadeRough = new T.WebGLRenderTarget(w, h, plain)
+      shadeSoft = new T.WebGLRenderTarget(w, h, plain)
+      shade.uniforms.size.value.set(w, h)
+      soften.uniforms.px.value.set(1 / w, 1 / h)
+      const taps = q === 'high' ? 10 : 6
+      if (shade.defines.TAPS !== taps) ((shade.defines.TAPS = taps), (shade.needsUpdate = true))
+    }
     toned = new T.WebGLRenderTarget(width, height, plain)
     const same = width === outWidth && height === outHeight
     if (q !== 'low' && !same) crisp = new T.WebGLRenderTarget(width, height, plain)
@@ -201,6 +269,21 @@ gl_FragColor=finish(o);}`,
     renderer.render(world, eye)
     const auto = renderer.autoClear
     renderer.autoClear = false
+    const shaded = look.metro && shadeRough && shadeSoft && look.sensor === 'colour'
+    if (shaded && eye instanceof T.PerspectiveCamera) {
+      const v = shade.uniforms
+      v.depth.value = main.depthTexture
+      v.back.value.copy(eye.projectionMatrixInverse)
+      v.focal.value = (shadeRough!.height * eye.projectionMatrix.elements[5]) / 2
+      v.near.value = eye.near
+      v.far.value = eye.far
+      draw(shade, shadeRough)
+      soften.uniforms.map.value = shadeRough!.texture
+      draw(soften, shadeSoft)
+      renderer.setRenderTarget(main)
+    }
+    tone.uniforms.shadeMap.value = shadeSoft?.texture ?? null
+    tone.uniforms.shadeOn.value = shaded ? 1 : 0
     overlay?.(eye)
     let from = main
     glow.forEach((to, i) => {
@@ -242,7 +325,7 @@ gl_FragColor=finish(o);}`,
   }
   function dispose() {
     clear()
-    for (const x of [down, up, tone, enlarge, sharpen, swift]) x.dispose()
+    for (const x of [down, up, shade, soften, tone, enlarge, sharpen, swift]) x.dispose()
     mesh.geometry.dispose()
   }
   return {

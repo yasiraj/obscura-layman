@@ -576,6 +576,8 @@ export function quad(): Style {
     skin: sheet.textures(),
     half: [0.5, 0.2, 0.5],
     parts,
+    // No trail, only the glint off its rotors, which is all the eye would catch from high up.
+    wake: [[0, 0.12, 0], 0, 0],
     blur: discs(at.map((p) => [[p[0], p[1] + 0.032, p[2]], 0.165, 'y'])),
     dirt: [0.35, 0, 14, 0.3],
     animate(rig, dt, s) {
@@ -781,6 +783,7 @@ export function raider(): Style {
     skin: sheet.textures(),
     half: [1.45, 0.4, 1.72],
     parts,
+    wake: [[0, 0.02, 1.7], 30, 0.42],
     blur: discs([[[0, 0.02, 1.6], 0.36, 'z']]),
     dirt: [0.3, 0, 4, 0.5],
     animate(rig, dt, s) {

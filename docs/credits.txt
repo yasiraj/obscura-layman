@@ -50,7 +50,10 @@ Port Amara, Korvane, the Ashen Tide, the Veskaran Directorate and every
 person, aircraft and event in Strike are fictional.
 People: adapted from the Microsoft Rocketbox avatar library, adults only.
 https://github.com/microsoft/Microsoft-Rocketbox
-Surface materials and skies: Poly Haven, CC0. https://polyhaven.com
+Surface materials, skies and several trees and leaves: Poly Haven, CC0.
+https://polyhaven.com
+More leaves: ambientCG LeafSet014 and LeafSet019, CC0. https://ambientcg.com
+These were cropped, recoloured and combined into the game's own textures.
 Radio voices: synthetic speech made with the Kokoro-82M model (Apache-2.0).
 Interface icons: Lucide (ISC licence).
 Buildings, aircraft, vehicles, ships, effects, music and sounds are original

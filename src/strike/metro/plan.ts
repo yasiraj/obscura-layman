@@ -11,6 +11,8 @@ export const FINE = 4
 /** Road surface above the ground grid. */
 export const LIFT = 0.12
 export const HALF = { street: 6.5, avenue: 9 } as const
+/** Buildings per city, as a share of each city's own target. */
+const DENSE = 1.45
 /** Half side of the ring road around the signature plaza. */
 export const RING = 92
 export const Occ = { road: 1, water: 2, reserved: 4, lot: 8, lane: 16 } as const
@@ -1240,8 +1242,10 @@ function build(spec: CitySpec): Layout {
   const plazaY = def.relief(px, pz, water(px, pz))
   const raw = (x: number, z: number) => {
     const d = water(x, z)
-    if (d < 0) return Math.max(-18, d * 0.11 - 2.8)
-    const y = Math.max(2.2, def.relief(x, z, d))
+    // Beach and bed meet at the waterline, so the grid cuts a smooth shore instead of a saw edge.
+    if (d < 0) return Math.max(-18, d > -10 ? d * 0.39 : d * 0.11 - 2.8)
+    const beach = spec.id === 'cedar' ? 9 * d : 0.2 * d + 0.5 * Math.max(0, d - 10) ** 2
+    const y = Math.min(Math.max(2.2, def.relief(x, z, d)), 0.05 + beach)
     return lerp(y, plazaY, smooth(190, 100, Math.max(Math.abs(x - px), Math.abs(z - pz))))
   }
 
@@ -1544,8 +1548,8 @@ function build(spec: CitySpec): Layout {
             ? 3 + Math.floor(rnd() * 3)
             : 2 + Math.floor(rnd() * 2)
       h = floors * 3.15 + 0.6
-      w = style === 'home' ? 11 + rnd() * 9 : style === 'old' ? 12 + rnd() * 12 : 18 + rnd() * 18
-      depth = style === 'home' ? 10 + rnd() * 6 : style === 'old' ? 12 + rnd() * 8 : 16 + rnd() * 12
+      w = style === 'home' ? 11 + rnd() * 9 : style === 'old' ? 13 + rnd() * 17 : 22 + rnd() * 24
+      depth = style === 'home' ? 10 + rnd() * 6 : style === 'old' ? 12 + rnd() * 6 : 17 + rnd() * 15
     }
     return { style, w, d: depth, h }
   }
@@ -1569,7 +1573,15 @@ function build(spec: CitySpec): Layout {
             off = e.half + 5.2 + q.d / 2 + row * (q.d + 5 + rnd() * 4)
           const x = x0 + ux * (q.w / 2) + nx * off,
             z = z0 + uz * (q.w / 2) + nz * off
-          s += q.w + (zone === 'home' ? 3 + rnd() * 5 : zone === 'factory' ? 8 + rnd() * 10 : 1.2 + rnd() * 3)
+          s +=
+            q.w +
+            (zone === 'home'
+              ? 3 + rnd() * 5
+              : zone === 'factory'
+                ? 8 + rnd() * 10
+                : rnd() < 0.14
+                  ? 4 + rnd() * 5
+                  : 0.7)
           if (!inside(x, z)) continue
           wants.push({
             x,
@@ -1600,12 +1612,12 @@ function build(spec: CitySpec): Layout {
         if (i < 0 || j < 0 || i >= m || j >= m) return false
         const dx = centre(i) - w.x,
           dz = centre(j) - w.z
-        if (Math.abs(dx * c + dz * s) < hw && Math.abs(dz * c - dx * s) < hd && bits[j * m + i] & 15)
+        if (Math.abs(dx * c + dz * s) < hw && Math.abs(dz * c - dx * s) < hd && bits[j * m + i] & 7)
           return false
       }
     return true
   }
-  // The grid is coarse, so neighbours are also compared corner for corner.
+  // Neighbours may share a street wall, which the coarse grid cannot tell, so they are compared corner for corner.
   const beside = new Map<number, Lot[]>()
   const clashes = (a: Lot) => {
     const i = Math.floor(a.x / 100),
@@ -1615,9 +1627,40 @@ function build(spec: CitySpec): Layout {
         for (const b of beside.get(u * 4096 + v) ?? []) if (touching(a, b, 0.5)) return true
     return false
   }
+  // Pavements cut some street corners, so the walkers' own paths are kept open as well.
+  const walks = pavements(roads, edges)
+  const steps = new Map<number, Point[]>()
+  walks.nodes.forEach((a, i) => {
+    for (const j of walks.links[i]) {
+      if (j < i) continue
+      const b = walks.nodes[j],
+        n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 4))
+      for (let k = 0; k <= n; k++) {
+        const q = { x: lerp(a.x, b.x, k / n), z: lerp(a.z, b.z, k / n) },
+          key = Math.floor(q.x / 50) * 4096 + Math.floor(q.z / 50)
+        const list = steps.get(key)
+        list ? list.push(q) : steps.set(key, [q])
+      }
+    }
+  })
+  const trodden = (l: Lot) => {
+    const c = Math.cos(l.heading),
+      s = Math.sin(l.heading),
+      i = Math.floor(l.x / 50),
+      j = Math.floor(l.z / 50)
+    for (let u = i - 1; u <= i + 1; u++)
+      for (let v = j - 1; v <= j + 1; v++)
+        for (const q of steps.get(u * 4096 + v) ?? []) {
+          const dx = q.x - l.x,
+            dz = q.z - l.z
+          if (Math.abs(dx * c + dz * s) < l.w / 2 + 0.5 && Math.abs(dz * c - dx * s) < l.d / 2 + 0.5)
+            return true
+        }
+    return false
+  }
   for (const w of wants) {
-    if (lots.length >= def.target) break
-    if (!free(w, w.w / 2 + 1.6, w.d / 2 + 1.6) || clashes(w)) continue
+    if (lots.length >= def.target * DENSE) break
+    if (!free(w, w.w / 2 + 0.3, w.d / 2 + 0.4) || clashes(w) || trodden(w)) continue
     const c = Math.cos(w.heading),
       s = Math.sin(w.heading)
     let low = 1e9,
@@ -1685,15 +1728,15 @@ function build(spec: CitySpec): Layout {
       ux = (b.x - a.x) / len,
       uz = (b.z - a.z) / len
     const avenue = e.half > 8
-    if (!avenue && rnd() > 0.42) continue
+    if (!avenue && rnd() > 0.72) continue
     const species = def.trees.street[Math.floor(rnd() * def.trees.street.length)]
-    for (let s = 11; s < len - 9; s += avenue ? 15 : 19)
+    for (let s = 11; s < len - 9; s += avenue ? 12 : 15)
       for (const side of [1, -1]) {
         const off = e.half + 2.9,
           x = a.x + ux * s - uz * off * side,
           z = a.z + uz * s + ux * off * side
         if (open(x, z, Occ.lane | Occ.lot | Occ.water) && plazaOut(x, z) > 108)
-          tree(x, z, 0.7 + rnd() * 0.25, species)
+          tree(x, z, 0.52 + rnd() * 0.5, species)
       }
   }
   for (const p of parks) {
@@ -1708,18 +1751,23 @@ function build(spec: CitySpec): Layout {
           x = p.x + (u + ju) * c - (v + jv) * s,
           z = p.z + (u + ju) * s + (v + jv) * c
         const k = Math.hypot((u + ju) / p.rx, (v + jv) / p.rz)
+        // The pond in the middle stays open water.
+        if (p.kind === 'park' && k < 0.25) continue
         if (k > 0.96 || !open(x, z, Occ.lane | Occ.water) || !dry(x, z, 10)) continue
         // Mall rows flank an open lawn; parks keep their loop paths and clearings.
         if (formal && Math.abs(u) < p.rx * 0.5) continue
         if (p.kind === 'park' && (Math.abs(k - 0.62) < 0.09 || noise(x / 38, z / 38, 31) < 0.42)) continue
         if (plazaOut(x, z) < 108) continue
-        const list = def.trees.park
+        // A wood has a ragged edge and clearings, and the trees of the country round it.
+        const wood = p.kind === 'grove'
+        if (wood && k > 0.35 + 0.75 * noise(x / 55, z / 55, 35)) continue
+        const list = wood && rnd() < 0.85 ? def.trees.forest : def.trees.park
         tree(x, z, 0.8 + rnd() * 0.6, formal ? list.at(-1)! : list[Math.floor(rnd() * list.length)])
       }
   }
   // Gardens behind houses
   for (const l of lots) {
-    if (l.style !== 'home' || rnd() > 0.55) continue
+    if (l.style !== 'home' || rnd() > 0.85) continue
     const c = Math.cos(l.heading),
       s = Math.sin(l.heading),
       u = (rnd() - 0.5) * l.w,
@@ -1757,7 +1805,7 @@ function build(spec: CitySpec): Layout {
       if (h < 2 || rnd() > def.trees.density(tx, tz, h, water(tx, tz))) continue
       if (open(tx, tz, 15) && dry(tx, tz, 8)) wild.push([tx, tz])
     }
-  const budget = 20000,
+  const budget = Math.min(20000, 35000 - trees.length / 6),
     keep = Math.min(1, budget / Math.max(1, wild.length))
   for (const [x, z] of wild)
     if (rnd() < keep)
@@ -1807,7 +1855,7 @@ function build(spec: CitySpec): Layout {
     },
     water,
     roads,
-    walks: pavements(roads, edges),
+    walks,
     places,
     plaza: { x: px, z: pz, y: ground(px, pz) },
     lots,

@@ -13,6 +13,7 @@ import {
   scaled,
   tint,
   tree,
+  tube,
   turned,
   type P,
   type V,
@@ -46,6 +47,36 @@ function sheet(m: Mesher, a: V, b: V, c: V, d: V, out: V) {
     n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
   m.poly(n[0] * out[0] + n[1] * out[1] + n[2] * out[2] >= 0 ? [a, b, c, d] : [d, c, b, a])
 }
+/** A quad of a curved skin given as at(t, s), lit by the curve's own normals. */
+function curved(m: Mesher, at: (t: number, s: number) => V, t: number[], s: number[], out: V) {
+  const corners = [
+    [t[0], s[0]],
+    [t[1], s[0]],
+    [t[1], s[1]],
+    [t[0], s[1]],
+  ]
+  const points = corners.map(([i, k]) => at(i, k))
+  const normals = corners.map(([i, k]): V => {
+    const i0 = Math.max(0, i - 0.02),
+      i1 = Math.min(0.97, i + 0.02),
+      a = at(i1, k),
+      b = at(i0, k),
+      c = at(Math.min(i, 0.97), Math.min(1, k + 0.02)),
+      e = at(Math.min(i, 0.97), Math.max(0, k - 0.02))
+    const u = [a[0] - b[0], a[1] - b[1], a[2] - b[2]],
+      v = [c[0] - e[0], c[1] - e[1], c[2] - e[2]],
+      n: V = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+    return n[0] * out[0] + n[1] * out[1] + n[2] * out[2] >= 0 ? n : [-n[0], -n[1], -n[2]]
+  })
+  const [a, b, c, d] = points,
+    u = [c[0] - a[0], c[1] - a[1], c[2] - a[2]],
+    v = [d[0] - b[0], d[1] - b[1], d[2] - b[2]],
+    face = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]],
+    before = m.vertices
+  const flip = face[0] * out[0] + face[1] * out[1] + face[2] * out[2] < 0
+  m.poly(flip ? [d, c, b, a] : points)
+  if (m.vertices - before === 4) m.bend(flip ? normals.reverse() : normals)
+}
 /** A ring of lamps or a band of stone about an oval. */
 function band(m: Mesher, pts: P[], y: number, h: number) {
   m.walls(pts, y, pts, y + h, true)
@@ -54,7 +85,7 @@ function band(m: Mesher, pts: P[], y: number, h: number) {
 type Build = (m: Mesher, d: Mesher, rnd: () => number) => Volume[]
 
 const arena: Build = (m, d) => {
-  const stone = tint('#f0ddc2'),
+  const stone = tint('#cdbb9f'),
     terracotta = tint('#c96a45'),
     glass = tint('#2c7a80')
   const out = oval(0, 0, 61, 49, 40),
@@ -109,7 +140,7 @@ const beacon: Build = (m, d, rnd) => {
   const stone = tint('#b9bcb8'),
     dark = tint('#6f767a'),
     copper = tint('#4f9a86'),
-    trim = tint('#eee9dc')
+    trim = tint('#cbc6b8')
   const out: Volume[] = []
   m.paint(dark).box(0, 0, 112, 70, -2, 3)
   out.push(box(0, 0, 112, 70, 3))
@@ -155,7 +186,7 @@ const beacon: Build = (m, d, rnd) => {
 
 const observatory: Build = (m, d, rnd) => {
   const sand = tint('#d9a864'),
-    pale = tint('#f0d9a8'),
+    pale = tint('#d0b98c'),
     teal = tint('#1f7a7c'),
     brass = tint('#c99a3c')
   const out: Volume[] = []
@@ -194,8 +225,12 @@ const observatory: Build = (m, d, rnd) => {
       m.beam([x, a[1] + 0.2, a[2]], [x, b[1] + 0.2, b[2]], 0.7)
     }
   }
-  m.paint(brass, Face.metal).beam([0, 46, -4], [0, 68, -30], 4.4, 3.4)
-  m.paint(tint('#9fd8ff'), Face.lamp).beam([0, 68, -30], [0, 68.7, -30.8], 3.4)
+  m.paint(brass, Face.metal)
+  tube(m, [0, 46, -4], [0, 60, -20.5], 2.9, 2.7)
+  tube(m, [0, 60, -20.5], [0, 61, -21.7], 3.2, 3.2)
+  tube(m, [0, 61, -21.7], [0, 68, -30], 2.3, 2.1)
+  m.paint(tint('#9fd8ff'), Face.lamp)
+  tube(m, [0, 68, -30], [0, 68.15, -30.2], 1.8, 1.8)
   out.push({ x: 0, z: 0, w: 46, d: 46, top: 41, kind: 'dome', rise: 21 })
   for (const [x, z] of [
     [-48, -48],
@@ -314,8 +349,8 @@ const rivergate: Build = (m, d, rnd) => {
     const cx = x + (x === -10 ? 10 : x === 30 ? 20 : 0)
     const h = cx === 0 ? 46 : 38
     m.paint(stone, Face.arched).box(cx, 0, 17, 19, 24, h)
-    m.paint(tint('#efe9d3')).box(cx, 0, 19, 21, h, h + 1.4)
-    out.push(roof(m, 'hip', cx, 0, 19, 21, h + 1.4, cx === 0 ? 17 : 11, green, stone, tint('#efe9d3')))
+    m.paint(tint('#c9c3ae')).box(cx, 0, 19, 21, h, h + 1.4)
+    out.push(roof(m, 'hip', cx, 0, 19, 21, h + 1.4, cx === 0 ? 17 : 11, green, stone, tint('#c9c3ae')))
     m.paint(tint('#d9b44a'), Face.metal).beam([cx, h + 12, 0], [cx, h + (cx ? 20 : 30), 0], 0.8, 0.1)
   }
   // water wheels
@@ -345,7 +380,7 @@ const rivergate: Build = (m, d, rnd) => {
 }
 
 const crown: Build = (m, d) => {
-  const stone = tint('#e2dac8'),
+  const stone = tint('#c5bdab'),
     slate = tint('#3d5660'),
     gold = tint('#d9ab45'),
     glass = tint('#5f8ea6')
@@ -489,7 +524,7 @@ const foundry: Build = (m, d, rnd) => {
 }
 
 const opera: Build = (m, d, rnd) => {
-  const white = tint('#fbf8ef'),
+  const white = tint('#d3cfc4'),
     stone = tint('#e8d9c4'),
     glass = tint('#2a8a9c'),
     warm = tint('#ffdba0')
@@ -526,8 +561,8 @@ const opera: Build = (m, d, rnd) => {
               at(i / 9, (k + 1) / 4),
             ],
             under = q.map(([x, y, z]): V => [x - side * 0.5, y - 0.4, z])
-          m.paint(k % 2 ? white : tint('#efe9da'))
-          sheet(m, q[0], q[1], q[2], q[3], [side, 0.7, -0.15])
+          m.paint(k % 2 ? white : tint('#c6c0b2'))
+          curved(m, at, [i / 9, (i + 1) / 9], [k / 4, (k + 1) / 4], [side, 0.7, -0.15])
           // the vault seen from the mouth is finished too, not a torn inside
           m.paint(stone)
           sheet(m, under[0], under[1], under[2], under[3], [-side, -0.7, 0.15])
@@ -568,7 +603,7 @@ const opera: Build = (m, d, rnd) => {
 
 const gardens: Build = (m, d, rnd) => {
   const timber = tint('#9a6c42'),
-    cream = tint('#e8dcc0'),
+    cream = tint('#c6baa0'),
     leaf = tint('#3f7f35'),
     lime = tint('#6d9a3c'),
     glass = tint('#6fb8a0')
@@ -652,7 +687,7 @@ const gardens: Build = (m, d, rnd) => {
 }
 
 const spire: Build = (m, d, rnd) => {
-  const stone = tint('#efe9da'),
+  const stone = tint('#c6c0b2'),
     dark = tint('#2b2747'),
     gold = tint('#d9ab45'),
     violet = tint('#d9b8ff')

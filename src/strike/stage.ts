@@ -71,7 +71,7 @@ export async function makeStage<G extends Ground>(
   const world = build(ctx)
   scene.add(world.root)
   const cityLight = world.root.userData.meridian ? sky.cityLighting() : null
-  const sea = makeSea(assets, world.shore, world.extent)
+  const sea = makeSea(assets, world.shore, world.extent, world.root.userData.clarity as number | undefined)
   scene.add(sea.mesh)
   const effects = effectsFor(ctx, world.height)
   scene.add(effects.root)
@@ -410,7 +410,14 @@ export async function makeStage<G extends Ground>(
     cityLight?.(camera, look.sensor === 'colour')
     look.exposure =
       sky.state.preset.exposure *
-      (cityLight && look.sensor === 'colour' ? { day: 0.88, dusk: 0.91, night: 1, storm: 0.97 }[weather] : 1)
+      (!cityLight
+        ? 1
+        : look.sensor === 'infrared'
+          ? { day: 0.6, dusk: 1.1, night: 5, storm: 1.6 }[weather]
+          : look.sensor === 'colour'
+            ? { day: 0.88, dusk: 0.91, night: 1, storm: 0.97 }[weather]
+            : // The amplifier turns itself down where there is light
+              { day: 0.14, dusk: 0.22, night: 0.75, storm: 0.36 }[weather])
     post.render(scene, camera, look)
   }
   function dispose() {

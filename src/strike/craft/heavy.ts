@@ -134,16 +134,38 @@ export function truck(): Style {
     p.rect(-9, -1, 9, 5, { c: '#fff', d: [0.5, 0.65, 1] })
     // Cargo body: aluminium panels, not tinted.
     p.rect(box0 - 0.02, 0.9, 9, 5, { c: '#c8c9c4', d: [0.5, 1, 0] })
-    for (let i = 0; i < 24; i++) {
-      const z = lerp(box0 + 0.1, E - 0.08, i / 23)
-      p.path(
+    for (let z = box0 + 0.08; z < E - 0.2;) {
+      const w = 0.16 + p.rand() * 0.26,
+        deep = 0.35 + p.rand() * 0.65
+      p.shade(
+        z,
+        1.1,
+        z + w,
+        3.24,
         [
-          [z, 1.1],
-          [z, 3.3],
+          [0, 'rgba(255,255,255,0)'],
+          [0.3, `rgba(255,255,255,${(0.2 * deep).toFixed(2)})`],
+          [0.62, `rgba(45,48,44,${(0.3 * deep).toFixed(2)})`],
+          [1, 'rgba(255,255,255,0)'],
         ],
-        { c: '#9d9e99', w: 0.022, open: true, d: [0.72, 1, 0] },
+        'u',
       )
-      p.rivets([z + 0.03, 1.12], [z + 0.03, 3.28], 0.14, 0.009)
+      // The same fold as height, so the sun picks it out.
+      for (const [k, h] of [
+        [0.08, 0.56],
+        [0.2, 0.68],
+        [0.36, 0.75],
+        [0.55, 0.62],
+        [0.7, 0.42],
+        [0.85, 0.46],
+      ])
+        p.rect(z + w * k, 1.1, z + w * (k + 0.15), 3.24, { d: [h, 1, 0] })
+      z += w
+    }
+    for (let i = 1; i < 8; i++) {
+      const z = lerp(box0, E, i / 8)
+      p.rect(z - 0.022, 1.02, z + 0.022, 3.24, { c: '#55564f', a: 0.5, d: [0.8, 0.9, 0] })
+      p.rect(z - 0.05, 1.04, z + 0.05, 1.14, { c: '#8d9092', d: [0.9, 0.5, 0] })
     }
     p.rect(box0 - 0.02, 3.24, 9, 3.5, { c: '#8f918d', d: [0.65, 0.8, 0] })
     p.rect(box0 - 0.02, 0.9, 9, 1.1, { c: '#7c7e7a', d: [0.65, 0.8, 0] })
@@ -359,6 +381,7 @@ export function truck(): Style {
     body: k.build(),
     skin: sheet.textures(),
     half: [1.27, 1.72, E],
+    ground: true,
     parts,
     dirt: [0.16, 0.9, 1.2, 0.9],
     bump: 1,
@@ -769,6 +792,7 @@ export function launcher(): Style {
     body: k.build(),
     skin: sheet.textures(),
     half: [1.5, 3.3, E],
+    ground: true,
     parts,
     pieces: [{ name: 'turret', geometry: t.build(), at: turretPoint.at }],
     tint: '#74785c',
@@ -886,6 +910,7 @@ export function radar(): Style {
     body: k.build(),
     skin: sheet.textures(),
     half: [2.3, 3.6, E],
+    ground: true,
     parts,
     pieces: [{ name: 'dish', geometry: d.build(), at: [0, 4.5, 2.4], lose: 0.97 }],
     tint: '#74785c',

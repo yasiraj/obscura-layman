@@ -37,7 +37,9 @@ import { FALL, heapHeight, makeRubble, mound, type Wreck } from './rubble'
 /** Map tiles per side; each is at most two draw calls. */
 export const TILES = 5
 const CELL = 64,
-  NEAR = 650
+  NEAR = 650,
+  /** roof plant is still a few pixels across from a drone this far out */
+  FAR = 1300
 
 type Body = Wreck & {
   id: number
@@ -61,9 +63,22 @@ const GLASSY: Record<string, number> = {
   ferrum: 0.15,
 }
 
+/** Flat-roof coverings: bitumen, gravel, membrane, old concrete and, by the warm sea, tiles. */
+const DECKS = ['#454341', '#5e5a54', '#77736b', '#918c83', '#a8a398', '#6b625a']
+const LOCAL: Record<string, string[]> = {
+  caldera: ['#9c7058', '#a9957c', '#b5ab99'],
+  selene: ['#c4c0b4', '#bbb4a4', '#a87f68'],
+  saffron: ['#b29c78', '#a68e6c', '#bfae8c'],
+  ferrum: ['#3d3c3b', '#4d4844'],
+  lumen: ['#4a4f57', '#3a3e45', '#8d949b'],
+}
+
 type Job = {
   m: Mesher
   d: Mesher
+  /** plant and panels on the roofs: seen from much farther off than the trimmings in `d` */
+  r: Mesher
+  deck: V
   city: string
   theme: Theme
   rnd: () => number
@@ -89,7 +104,7 @@ function block(
   colour = j.wall,
 ) {
   j.m.paint(colour, face).walls(rect(x, z, w, d), y0, rect(x, z, w, d), y1)
-  j.volumes.push(roof(j.m, 'flat', x, z, w, d, y1, 0, tint('#77746c'), colour, j.trim))
+  j.volumes.push(roof(j.m, 'flat', x, z, w, d, y1, 0, j.deck, colour, j.trim))
 }
 /** A block under the city's kind of roof. */
 function roofed(
@@ -113,7 +128,8 @@ function roofed(
           : kind === 'barrel'
             ? clamp(span * 0.28, 1.2, 6)
             : clamp(span * j.theme.rise, 1.2, 9)
-  const v = roof(j.m, kind, x, z, w, d, y1, rise, j.roofColour, j.wall, j.trim)
+  const covering = kind === 'flat' ? j.deck : j.roofColour
+  const v = roof(j.m, kind, x, z, w, d, y1, rise, covering, j.wall, j.trim, { m: j.r, rnd: j.rnd })
   j.volumes.push(v)
   if (kind === 'dome') j.volumes.push({ x, z, w, d, top: y1, kind: 'flat', rise: 0 })
   return rise
@@ -176,7 +192,7 @@ function house(j: Job) {
     if (rnd() < 0.7) chimney(j, w * 0.28, d * 0.12, h, h + rise + 0.8)
   } else if (kind === 'flat') {
     j.d.paint(j.wall).box(w * 0.2, d * 0.15, w * 0.3, main * 0.3, h, h + 2.2)
-    if (rnd() < 0.4) rooftop(j.d, j.city, rnd, 0, (d - main) / 2, w - 1, main - 1, h, j.wall, j.accent)
+    if (rnd() < 0.4) rooftop(j.r, j.city, rnd, 0, (d - main) / 2, w - 1, main - 1, h, j.wall, j.accent)
   }
   // porch and step
   const front = -d / 2 + (wing ? d - main : 0)
@@ -193,7 +209,7 @@ function house(j: Job) {
     j.m.paint(tint('#1f86a8')).dome(-w * 0.22, 0, 1.8, 1.8, h, 1.6, 10, 3)
   if (j.city === 'caldera' || j.city === 'selene')
     for (let i = 0; i < 3; i++)
-      shrub(j.d, (rnd() - 0.5) * w, -0.2, front - 0.5, 0.45, tint(rnd() < 0.5 ? '#c2407a' : '#5c7d3a'))
+      shrub(j.d, (rnd() - 0.5) * w, -0.2, front - 0.5, 0.45, tint(rnd() < 0.5 ? '#6d6a3c' : '#5c7d3a'))
 }
 
 function windTower(j: Job, x: number, z: number, y: number, h: number) {
@@ -221,15 +237,7 @@ function townhouse(j: Job) {
     const low = h - floor
     block(j, 0, 0, w, d, -2, low, theme.old)
     rise = roofed(j, kind, 0, d * 0.13, w * 0.8, d * 0.68, low, h, theme.old)
-    for (let i = 0; i < 4; i++)
-      shrub(
-        j.d,
-        (i / 3 - 0.5) * (w - 2),
-        low + 0.1,
-        -d / 2 + 1,
-        0.6,
-        tint(city === 'selene' ? '#c2407a' : '#4f7f3a'),
-      )
+    for (let i = 0; i < 4; i++) shrub(j.d, (i / 3 - 0.5) * (w - 2), low + 0.1, -d / 2 + 1, 0.6, tint('#4f7f3a'))
     top = low
   } else rise = roofed(j, kind, 0, 0, w, d, -2, h, theme.old)
   // balconies up the front
@@ -258,12 +266,16 @@ function townhouse(j: Job) {
     if (rnd() < 0.5) chimney(j, w * 0.3, d * 0.15, h, h + rise + 0.4)
   }
   if (kind === 'flat') {
-    rooftop(j.d, city, rnd, 0, 0, w - 1.5, d - 1.5, h, j.wall, j.accent)
+    // Behind a terrace the top floor is set back, and its roof with it.
+    const rw = terrace ? w * 0.8 : w,
+      rd = terrace ? d * 0.68 : d,
+      rz = terrace ? d * 0.13 : 0
+    rooftop(j.r, city, rnd, 0, rz, rw - 1.5, rd - 1.5, h, j.wall, j.accent)
     if (city === 'saffron') {
       // crenels and a wind tower
       j.d.paint(j.trim)
-      for (let x = -w / 2 + 0.6; x < w / 2; x += 2.8)
-        for (const z of [-d / 2 + 0.2, d / 2 - 0.2]) j.d.box(x, z, 0.8, 0.4, h + 0.9, h + 1.6)
+      for (let x = -rw / 2 + 0.6; x < rw / 2; x += 2.8)
+        for (const z of [rz - rd / 2 + 0.2, rz + rd / 2 - 0.2]) j.d.box(x, z, 0.8, 0.4, h + 0.9, h + 1.6)
       if (rnd() < 0.55) windTower(j, -w * 0.28, d * 0.2, h, 5 + rnd() * 3)
     }
   }
@@ -295,14 +307,14 @@ function office(j: Job) {
   if (shape === 0 || h < base + floor * 2) {
     if (kind === 'flat') block(j, 0, 0, w, d, -2, h, face)
     else roofed(j, kind, 0, 0, w, d, -2, h, face)
-    if (kind === 'flat') rooftop(j.d, city, rnd, 0, 0, w - 1.6, d - 1.6, h, j.wall, j.accent)
+    if (kind === 'flat') rooftop(j.r, city, rnd, 0, 0, w - 1.6, d - 1.6, h, j.wall, j.accent)
   } else if (shape === 1) {
     block(j, 0, 0, w, d, -2, base, theme.old)
     const iw = w * 0.78,
       id = d * 0.72
     if (kind === 'flat') {
       block(j, 0, d * 0.08, iw, id, base, h, face)
-      rooftop(j.d, city, rnd, 0, d * 0.08, iw - 1.4, id - 1.4, h, j.wall, j.accent)
+      rooftop(j.r, city, rnd, 0, d * 0.08, iw - 1.4, id - 1.4, h, j.wall, j.accent)
     } else roofed(j, kind, 0, d * 0.08, iw, id, base, h, face)
     for (let i = 0; i < 4; i++)
       shrub(
@@ -319,7 +331,7 @@ function office(j: Job) {
     block(j, w * 0.27, 0, w * 0.46, d, -2, h * 0.82, face)
     block(j, 0, d * 0.05, w * 0.1, d * 0.8, -2, h, Face.glass, tint(pick(theme.glass, rnd)))
     for (const x of [-w * 0.27, w * 0.27])
-      rooftop(j.d, city, rnd, x, 0, w * 0.4, d - 1.6, h * 0.82, j.wall, j.accent)
+      rooftop(j.r, city, rnd, x, 0, w * 0.4, d - 1.6, h * 0.82, j.wall, j.accent)
   }
   awning(j, w, -d / 2)
   // vertical fins or ledges
@@ -331,10 +343,24 @@ function office(j: Job) {
   } else if (shape === 0) for (let y = floor; y < h; y += floor) j.d.box(0, -d / 2 - 0.3, w, 0.6, y - 0.12, y)
 }
 
+/** Whether a point lies on a convex roof. */
+function within(pts: P[], x: number, z: number) {
+  let turn = 0
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i],
+      b = pts[(i + 1) % pts.length],
+      side = (b[0] - a[0]) * (z - a[1]) - (b[1] - a[1]) * (x - a[0])
+    if (Math.abs(side) < 0.01) continue
+    if (turn && side > 0 !== turn > 0) return false
+    turn = side
+  }
+  return true
+}
+
 function crownOf(j: Job, crown: Crown, pts: P[], x: number, z: number, w: number, d: number, y: number) {
   const { m, rnd, city } = j,
     r = Math.min(w, d) / 2
-  m.paint(tint('#60656c')).deck(pts, y)
+  m.paint(j.deck, Face.deck).deck(pts, y)
   m.paint(j.trim)
   for (let i = 0; i < pts.length; i++)
     m.beam(
@@ -388,7 +414,14 @@ function crownOf(j: Job, crown: Crown, pts: P[], x: number, z: number, w: number
       )
     }
     m.paint(tint('#4a5464')).box(x, z, w * 0.35, d * 0.35, y, y + 4)
-  } else rooftop(j.d, city, rnd, x, z, w - 2, d - 2, y, j.wall, j.accent)
+  } else {
+    // Round, cut and turned tops are smaller than their own rectangle: plant stays off the missing corners.
+    const holds = (k: number) =>
+      [-1, 1].every((a) => [-1, 1].every((b) => within(pts, x + (a * w * k) / 2, z + (b * d * k) / 2)))
+    let k = 1
+    while (k > 0.4 && !holds(k)) k -= 0.05
+    rooftop(j.r, city, rnd, x, z, w * k - 2, d * k - 2, y, j.wall, j.accent)
+  }
 }
 
 function tower(j: Job) {
@@ -429,7 +462,8 @@ function tower(j: Job) {
         y1 = y + (h - base) * share[i]
       solid(rect(0, 0, ww, dd), y, y1)
       if (i < 2) {
-        m.paint(tint('#84807a')).deck(rect(0, 0, ww, dd), y1)
+        m.paint(j.deck, Face.deck).deck(rect(0, 0, ww, dd), y1)
+        rooftop(j.r, city, rnd, 0, dd * 0.4, ww * 0.9, dd * 0.18, y1, j.wall, j.accent)
         m.paint(j.trim)
           .box(0, -dd / 2, ww + 0.6, 0.5, y1 - 0.2, y1 + 0.7)
           .box(0, dd / 2, ww + 0.6, 0.5, y1 - 0.2, y1 + 0.7)
@@ -588,7 +622,7 @@ function works(j: Job) {
     }
   } else {
     j.volumes.push(roof(m, 'flat', x, 0, bw, d, h, 0, tint('#55544f'), j.wall, j.trim))
-    rooftop(j.d, city, rnd, x, 0, bw - 1.5, d - 1.5, h, j.wall, j.accent)
+    rooftop(j.r, city, rnd, x, 0, bw - 1.5, d - 1.5, h, j.wall, j.accent)
     j.d.paint(metal, Face.metal)
     for (const z of [-d * 0.2, d * 0.15])
       j.d.beam([x - bw * 0.45, h + 1.3, z], [x + bw * 0.45, h + 1.3, z], 0.7)
@@ -631,13 +665,32 @@ export function makeSkyline(
     theme = themes[city],
     extent = plan.spec.extent
   const state = makeState(plan.lots.length + 1),
-    facades = makeFacades(theme, ctx.sky.state.lamps, state.texture),
+    facades = makeFacades(theme, ctx.sky.state.lamps, state.texture, ctx.assets?.material),
     rubble = makeRubble(plan.lots.length + 1)
   const root = new T.Group()
   root.name = `${plan.spec.name} skyline`
   root.add(rubble.root)
 
   const bodies: Body[] = []
+  // Each tile takes the light program while a metre of it covers only a few pixels, judged as it is drawn.
+  const middle = new T.Vector3(),
+    size = new T.Vector2()
+  function judge(
+    this: T.Mesh,
+    renderer: T.WebGLRenderer,
+    _scene: T.Scene,
+    camera: T.Camera,
+    geometry: T.BufferGeometry,
+  ) {
+    const lens = camera as T.PerspectiveCamera
+    if (!lens.isPerspectiveCamera) return
+    const sphere = geometry.boundingSphere!,
+      off = Math.max(1, middle.copy(sphere.center).distanceTo(lens.position) - sphere.radius * 0.5),
+      // metres across one pixel
+      pixel = (2 * off * Math.tan((lens.fov * Math.PI) / 360)) / renderer.getDrawingBufferSize(size).y
+    const light = pixel > (root.userData.lean ? 0.3 : 1) * (this.material === facades.far ? 0.2 : 0.23)
+    this.material = light ? facades.far : facades.material
+  }
   const mesh = (m: Mesher, name: string, shadows: boolean) => {
     const o = new T.Mesh(m.geometry(), facades.material)
     o.name = name
@@ -645,6 +698,11 @@ export function makeSkyline(
     o.castShadow = shadows
     o.receiveShadow = true
     o.renderOrder = -14
+    if (name.startsWith('tile')) {
+      o.onBeforeRender = judge
+      // Both programs are used, and so built, by the first picture, which is drawn behind the loading screen.
+      if (root.children.length % 2) o.material = facades.far
+    }
     root.add(o)
     return o
   }
@@ -693,7 +751,10 @@ export function makeSkyline(
   const tiles = Array.from({ length: TILES * TILES }, () => ({
     m: new Mesher(),
     d: new Mesher(),
+    r: new Mesher(),
     detail: null as T.Mesh | null,
+    /** indices that are roof plant; the rest is only drawn close up */
+    roofs: 0,
     box: new T.Box3(),
   }))
   const tileOf = (v: number) => clamp(Math.floor((v / extent + 0.5) * TILES), 0, TILES - 1)
@@ -707,6 +768,8 @@ export function makeSkyline(
     const job: Job = {
       m: tile.m.frame(lot.x, lot.y + lift, lot.z, lot.heading, id),
       d: tile.d.frame(lot.x, lot.y + lift, lot.z, lot.heading, id),
+      r: tile.r.frame(lot.x, lot.y + lift, lot.z, lot.heading, id),
+      deck: tint(pick([...DECKS, ...(LOCAL[city] ?? []), ...(LOCAL[city] ?? [])], rnd), 0.86 + rnd() * 0.26),
       city,
       theme,
       rnd,
@@ -755,7 +818,9 @@ export function makeSkyline(
   tiles.forEach((tile, i) => {
     if (!tile.m.vertices) return
     mesh(tile.m, `tile ${i}`, true)
-    if (tile.d.vertices) tile.detail = mesh(tile.d, `tile ${i} detail`, false)
+    tile.roofs = tile.r.indices
+    tile.r.append(tile.d)
+    if (tile.r.vertices) tile.detail = mesh(tile.r, `tile ${i} detail`, false)
   })
 
   // ---- a grid to find buildings by place
@@ -912,9 +977,14 @@ export function makeSkyline(
           falling[i] = falling[falling.length - 1]
           falling.pop()
         }
+      const share = root.userData.lean ? 0.55 : 1
       for (let i = 0; i < tiles.length; i++) {
-        const { detail, box } = tiles[i]
-        if (detail) detail.visible = box.distanceToPoint(eye) < (detail.visible ? NEAR + 100 : NEAR)
+        const { detail, box, roofs } = tiles[i]
+        if (!detail) continue
+        const off = box.distanceToPoint(eye) / share,
+          close = detail.geometry.drawRange.count === Infinity
+        detail.visible = off < (detail.visible ? FAR + 150 : FAR)
+        detail.geometry.drawRange.count = off < (close ? NEAR + 100 : NEAR) ? Infinity : roofs
       }
     },
     dispose() {

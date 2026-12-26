@@ -164,10 +164,12 @@ export class Mesher {
         const q = a[(i + 1) % a.length]
         total += Math.hypot(q[0] - a[i][0], q[1] - a[i][1])
       }
+    const starts: number[] = []
     for (let i = 0; i < a.length; i++) {
       const j = (i + 1) % a.length,
         len = Math.hypot(a[j][0] - a[i][0], a[j][1] - a[i][1]),
         u = round ? along : 0
+      const first = this.n
       this.poly(
         [
           [a[i][0], y0, a[i][1]],
@@ -184,18 +186,95 @@ export class Mesher {
         round ? total : len,
         y1,
       )
+      starts.push(this.n - first === 4 ? first : -1)
       along += len
+    }
+    // Ten sides or more are meant to read as a curve: share the normals across each edge.
+    if (round && a.length >= 10) {
+      const face = starts.map((s) => (s < 0 ? [0, 0, 0] : Array.from(this.normal.subarray(s * 4, s * 4 + 3))))
+      const n = a.length
+      starts.forEach((s, i) => {
+        if (s < 0) return
+        for (const [corner, other] of [
+          [0, (i + n - 1) % n],
+          [3, (i + n - 1) % n],
+          [1, (i + 1) % n],
+          [2, (i + 1) % n],
+        ]) {
+          const x = face[i][0] + face[other][0],
+            y = face[i][1] + face[other][1],
+            z = face[i][2] + face[other][2],
+            l = Math.hypot(x, y, z) || 1,
+            at = (s + corner) * 4
+          this.normal[at] = Math.round((x / l) * 127)
+          this.normal[at + 1] = Math.round((y / l) * 127)
+          this.normal[at + 2] = Math.round((z / l) * 127)
+        }
+      })
     }
     return this
   }
   /** The flat top of a convex footprint. */
   deck(pts: P[], y: number) {
+    const up = pts.map(([x, z]): V => [x, y, z])
+    if (this.face !== Face.deck && this.face !== Face.unit) return this.poly(up, undefined, undefined, y)
+    // Coverings are measured across the roof; a rectangle also knows how far off its edges are.
+    const xs = pts.map((p) => p[0]),
+      zs = pts.map((p) => p[1]),
+      x = Math.min(...xs),
+      z = Math.min(...zs),
+      square = pts.length === 4
     return this.poly(
-      pts.map(([x, z]): V => [x, y, z]),
-      undefined,
-      undefined,
-      y,
+      up,
+      pts.map((p): P => [p[0] - x, p[1] - z]),
+      square ? Math.max(...xs) - x : 0,
+      square ? Math.max(...zs) - z : 0,
     )
+  }
+  /** Where the next face will go, for `soften` and `append`. */
+  get indices() {
+    return this.index.length
+  }
+  /** Shade everything added since vertex `from` as if it bulged out from a point: foliage. */
+  soften(from: number, cx: number, cy: number, cz: number) {
+    const x = this.ox + cx * this.c - cz * this.s,
+      y = this.oy + cy,
+      z = this.oz + cx * this.s + cz * this.c
+    for (let i = from; i < this.n; i++) {
+      const dx = this.position[i * 3] - x,
+        dy = this.position[i * 3 + 1] - y,
+        dz = this.position[i * 3 + 2] - z,
+        l = Math.hypot(dx, dy, dz) || 1
+      this.normal[i * 4] = Math.round((dx / l) * 127)
+      this.normal[i * 4 + 1] = Math.round((dy / l) * 127)
+      this.normal[i * 4 + 2] = Math.round((dz / l) * 127)
+    }
+    return this
+  }
+  /** Give the last four-cornered face its own normal at each corner, so curved skins show no facets. */
+  bend(normals: V[]) {
+    const from = this.n - normals.length
+    normals.forEach(([x, y, z], i) => {
+      const at = (from + i) * 4,
+        l = Math.hypot(x, y, z) || 1
+      this.normal[at] = Math.round(((x * this.c - z * this.s) / l) * 127)
+      this.normal[at + 1] = Math.round((y / l) * 127)
+      this.normal[at + 2] = Math.round(((x * this.s + z * this.c) / l) * 127)
+    })
+    return this
+  }
+  /** Take over another mesher's faces, after these. */
+  append(o: Mesher) {
+    const base = this.n
+    while (this.cap < base + o.n) this.grow()
+    this.position.set(o.position.subarray(0, o.n * 3), base * 3)
+    this.normal.set(o.normal.subarray(0, o.n * 4), base * 4)
+    this.colour.set(o.colour.subarray(0, o.n * 4), base * 4)
+    this.info.set(o.info.subarray(0, o.n * 4), base * 4)
+    this.id.set(o.id.subarray(0, o.n), base)
+    for (const i of o.index) this.index.push(base + i)
+    this.n += o.n
+    return this
   }
   /** A closed solid with a flat top; from y0 to y1. */
   prism(pts: P[], y0: number, y1: number, top = pts, round = false) {
@@ -335,6 +414,8 @@ export function roof(
   colour: V,
   wall: V,
   trim: V,
+  /** skylights and solar panels go here, if the house has any */
+  extras?: { m: Mesher; rnd: () => number },
 ): Volume {
   const long = w >= d,
     W = w / 2,
@@ -363,6 +444,24 @@ export function roof(
       m.poly(side > 0 ? [tri[1], tri[0], tri[2]] : tri, undefined, undefined, y + rise)
     }
     m.paint(trim).beam(at(-L, 0, y + rise), at(L, 0, y + rise), 0.28)
+    if (extras && L > 3 && extras.rnd() < 0.45) {
+      // flush on one slope: a row of panels, or a skylight or two
+      const { rnd } = extras,
+        side = rnd() < 0.5 ? -1 : 1,
+        panels = rnd() < 0.5,
+        half = panels ? 1.2 + rnd() * Math.min(2.6, L - 2) : 0.45,
+        l = (rnd() - 0.5) * Math.max(0, L - half - 0.7) * 2,
+        hi = side * S * 0.2,
+        lo = side * S * (panels ? 0.72 : 0.5),
+        h = (s: number) => y + rise - (Math.abs(s) * (rise + drop)) / S + 0.09
+      const quad = (from: number, to: number) => {
+        const e: V[] = [at(from, lo, h(lo)), at(to, lo, h(lo)), at(to, hi, h(hi)), at(from, hi, h(hi))]
+        extras.m.poly(side < 0 ? [e[1], e[0], e[3], e[2]] : e)
+      }
+      extras.m.paint(tint(panels ? '#1a2540' : '#33434c'), Face.solar)
+      quad(l - half, l + half)
+      if (!panels && L > 5 && rnd() < 0.6) quad(l + 1.6, l + 2.5)
+    }
   } else if (kind === 'hip' || kind === 'mansard') {
     const run = Math.min(W, D) * (kind === 'hip' ? 1 : 0.35),
       low = rect(cx, cz, w + o * 2, d + o * 2),
@@ -385,7 +484,7 @@ export function roof(
     m.poly(Array.from({ length: n + 1 }, (_, k) => at(L, k)))
     m.poly(Array.from({ length: n + 1 }, (_, k) => at(-L, n - k)))
   } else if (kind === 'dome') {
-    m.paint(trim).deck(rect(cx, cz, w, d), y)
+    m.paint([trim[0] * 0.82, trim[1] * 0.81, trim[2] * 0.78], Face.deck).deck(rect(cx, cz, w, d), y)
     const r = Math.min(W, D) * 0.82
     m.paint(wall).cyl(cx, cz, r * 1.04, y, y + 0.9, 12)
     m.paint(colour, Face.plain).dome(cx, cz, r, r, y + 0.9, rise, 12, 4)
@@ -395,9 +494,10 @@ export function roof(
     // Flat deck inside a parapet.
     const out = rect(cx, cz, w, d),
       inn = rect(cx, cz, Math.max(0.2, w - 0.6), Math.max(0.2, d - 0.6))
+    const coping: V = [trim[0] * 0.86, trim[1] * 0.85, trim[2] * 0.84]
     m.paint(wall).walls(out, y, out, y + 0.9)
-    m.paint(colour).deck(inn, y + 0.05)
-    m.paint(trim).walls(inn, y + 0.9, inn, y + 0.05)
+    m.paint(colour, Face.deck).deck(inn, y + 0.05)
+    m.paint(coping).walls(inn, y + 0.9, inn, y + 0.05)
     for (let i = 0; i < 4; i++) {
       const j = (i + 1) % 4
       m.poly([
@@ -416,11 +516,68 @@ export function shrub(m: Mesher, x: number, y: number, z: number, r: number, col
   const a = oval(x, z, r, r, 5, x + z),
     b = oval(x, z, r * 0.3, r * 0.3, 5, x + z)
   m.paint(colour, Face.leaf)
+  const from = m.vertices
   m.walls(b, y, a, y + r * 0.8).cone(a, y + r * 0.8, [x, y + r * 1.9, z])
+  m.soften(from, x, y + r * 0.6, z)
 }
 export function tree(m: Mesher, x: number, y: number, z: number, h: number, colour: V) {
-  m.paint(tint('#5a3d28')).beam([x, y, z], [x, y + h * 0.5, z], h * 0.09)
-  shrub(m, x, y + h * 0.3, z, h * 0.34, colour)
+  m.paint(tint('#5a3d28')).beam([x, y, z], [x, y + h * 0.5, z], h * 0.07)
+  // A lumpy crown: a few overlapping boughs, each a rough ball, darker towards the bottom.
+  const roll = (n: number) => {
+    const v = Math.sin(x * 12.9898 + z * 78.233 + n * 37.719) * 43758.5453
+    return v - Math.floor(v)
+  }
+  const bough = (cx: number, cy: number, cz: number, r: number, key: number) => {
+    const from = m.vertices,
+      sides = 7,
+      rows = 4
+    const ring = (row: number): P[] => {
+      const t = (row / rows) * Math.PI
+      return Array.from({ length: sides }, (_, i) => {
+        const a = -((i + key * 0.37) / sides) * Math.PI * 2,
+          k = r * Math.max(0.02, Math.sin(t)) * (0.78 + 0.44 * roll(key * 31 + row * 7 + i))
+        return [cx + Math.cos(a) * k, cz + Math.sin(a) * k]
+      })
+    }
+    for (let row = 0; row < rows; row++) {
+      const shade = 0.5 + 0.5 * (row / (rows - 1)) + 0.12 * (roll(key + row) - 0.5)
+      m.paint([colour[0] * shade, colour[1] * shade, colour[2] * shade], Face.leaf)
+      const low = cy - r * 0.86 * Math.cos((row / rows) * Math.PI),
+        high = cy - r * 0.86 * Math.cos(((row + 1) / rows) * Math.PI)
+      m.walls(ring(row), low, ring(row + 1), high)
+    }
+    m.soften(from, x, y + h * 0.5, z)
+  }
+  bough(x, y + h * 0.66, z, h * 0.27, 1)
+  for (let i = 0; i < 4; i++) {
+    const a = i * 1.571 + roll(i) * 1.1
+    const out = h * (0.15 + 0.06 * roll(i + 9))
+    bough(
+      x + Math.cos(a) * out,
+      y + h * (0.48 + 0.2 * roll(i + 4)),
+      z + Math.sin(a) * out,
+      h * (0.15 + 0.07 * roll(i + 14)),
+      i + 2,
+    )
+  }
+}
+/** A round tube between two points. */
+export function tube(m: Mesher, from: V, to: V, r0: number, r1: number, sides = 12) {
+  const d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]],
+    l = Math.hypot(d[0], d[1], d[2]),
+    [dx, dy, dz] = d.map((v) => v / l),
+    flat = Math.hypot(dx, dz) || 1,
+    u = flat > 0.01 ? [-dz / flat, 0, dx / flat] : [1, 0, 0],
+    v = [dy * u[2] - dz * u[1], dz * u[0] - dx * u[2], dx * u[1] - dy * u[0]]
+  const at = (p: V, r: number, i: number): V => {
+    const a = (i / sides) * Math.PI * 2,
+      c = Math.cos(a) * r,
+      s = Math.sin(a) * r
+    return [p[0] + u[0] * c + v[0] * s, p[1] + u[1] * c + v[1] * s, p[2] + u[2] * c + v[2] * s]
+  }
+  for (let i = 0; i < sides; i++)
+    m.poly([at(from, r0, i), at(from, r0, i + 1), at(to, r1, i + 1), at(to, r1, i)])
+  m.poly(Array.from({ length: sides }, (_, i) => at(to, r1, i)))
 }
 
 /** Plant, tanks, panels and masts on a flat roof. */
@@ -436,59 +593,113 @@ export function rooftop(
   wall: V,
   accent: V,
 ) {
-  if (w < 4 || d < 4) return
-  const spot = (margin: number): P => [
-    cx + (rnd() - 0.5) * Math.max(0, w - margin * 2),
-    cz + (rnd() - 0.5) * Math.max(0, d - margin * 2),
-  ]
+  if (w < 2.2 || d < 2.2) return
+  // One thing to a bay, so nothing stands inside anything else.
+  const nx = Math.max(1, Math.floor(w / 2.7)),
+    nz = Math.max(1, Math.floor(d / 2.7)),
+    bw = w / nx,
+    bd = d / nz,
+    free = Array.from({ length: nx * nz }, (_, i) => i)
+  const bay = (): P | null => {
+    if (!free.length) return null
+    const i = free.splice(Math.floor(rnd() * free.length), 1)[0]
+    return [cx - w / 2 + bw * ((i % nx) + 0.5), cz - d / 2 + bd * (Math.floor(i / nx) + 0.5)]
+  }
+  /** A box whose walls and top are painted apart; no underside. */
+  const block = (x: number, z: number, a: number, b: number, h: number, side: V, top: V, face: number) => {
+    const at = rect(x, z, a, b)
+    m.paint(side, Face.metal).walls(at, y, at, y + h)
+    m.paint(top, face).deck(at, y + h)
+  }
+  const green = city === 'cedar' || city === 'caldera' || city === 'delta' || city === 'selene'
+  const zinc = tint('#8b9092'),
+    pale = tint('#b3b4ae')
+  let room = Math.min(free.length, 2 + Math.floor((w * d) / 34), 11)
   // stair and lift house
-  const [hx, hz] = spot(2.4)
-  m.paint(wall).box(hx, hz, 2.6, 2.2, y, y + 2.4)
-  m.paint(tint('#3b4046')).box(hx, hz, 2.9, 2.5, y + 2.4, y + 2.6)
-  const units = 1 + Math.floor(rnd() * 2)
-  for (let i = 0; i < units; i++) {
-    const [x, z] = spot(1.4)
-    m.paint(tint('#b9bdbb'), Face.metal).box(x, z, 1.5, 1.1, y, y + 0.8)
-    m.paint(tint('#2a2e31')).deck(oval(x, z, 0.4, 0.4, 5), y + 0.81)
+  if (room > 2) {
+    const [x, z] = bay()!
+    m.paint(wall).box(x, z, 2.5, 2.2, y, y + 2.4)
+    m.paint(tint('#57544f'), Face.deck).deck(rect(x, z, 2.7, 2.4), y + 2.42)
+    room--
   }
-  const pick = rnd()
-  if (city === 'cedar' || city === 'caldera' || city === 'delta' || (city === 'selene' && pick < 0.5)) {
-    const leaf = city === 'selene' ? '#c2407a' : city === 'caldera' ? '#5c7d3a' : '#3f7a35'
-    for (let i = 0; i < 3; i++) {
-      const [x, z] = spot(1.2)
-      m.paint(tint('#8a6a4c')).box(x, z, 1.6, 1.6, y, y + 0.45)
-      shrub(m, x, y + 0.4, z, 0.6 + rnd() * 0.5, tint(leaf))
+  const tank = !green && city !== 'lumen' && city !== 'axis' && rnd() < 0.45
+  for (let n = 0; n < room; n++) {
+    const at = bay()
+    if (!at) break
+    const [x, z] = at,
+      k = rnd(),
+      a = Math.min(bw - 0.5, 2.3),
+      b = Math.min(bd - 0.5, 2.3)
+    if (n === 1 && tank) {
+      // water tank on legs
+      const r = Math.min(a, b) * 0.45
+      m.paint(tint('#4a4d50'), Face.metal)
+      for (const i of [-1, 1]) m.beam([x + i * r * 0.6, y, z], [x + i * r * 0.6, y + 1.2, z], 0.16)
+      m.paint(tint(city === 'ferrum' ? '#70493a' : '#a29d90'), Face.metal).cyl(x, z, r, y + 1.2, y + 2.8, 10)
+      m.cone(oval(x, z, r * 1.06, r * 1.06, 10), y + 2.8, [x, y + 3.4, z])
+    } else if (k < 0.34) {
+      // condensers, singly or in a pair
+      if (b > 1.9 && rnd() < 0.5)
+        for (const s of [-1, 1]) block(x, z + s * 0.55, Math.min(a, 1.3), 0.8, 0.75, zinc, pale, Face.unit)
+      else block(x, z, a * 0.9, Math.min(b, 1.5), 0.95, zinc, pale, Face.unit)
+    } else if (k < 0.45) {
+      // a duct run and the fan box that feeds it
+      const along = rnd() < 0.5
+      block(x, z, along ? bw * 0.95 : 0.5, along ? 0.5 : bd * 0.95, 0.45, zinc, zinc, Face.metal)
+      block(x - (along ? a * 0.3 : 0), z - (along ? 0 : b * 0.3), 0.9, 0.9, 0.8, zinc, pale, Face.unit)
+    } else if (k < 0.57) {
+      // solar panels in two tilted rows
+      m.paint(tint('#1a2540'), Face.solar)
+      const half = bw * 0.46
+      for (const s of [-0.55, 0.55])
+        if (bd > 2 || s < 0)
+          m.poly([
+            [x + half, y + 0.25, z + s + 0.45],
+            [x - half, y + 0.25, z + s + 0.45],
+            [x - half, y + 0.75, z + s - 0.45],
+            [x + half, y + 0.75, z + s - 0.45],
+          ])
+    } else if (k < 0.66) {
+      block(x, z, a * 0.75, b * 0.55, 0.35, tint('#a8a69e'), tint('#33434c'), Face.solar)
+    } else if (k < 0.74) {
+      // hatch and a pair of vent stacks
+      block(x - 0.4, z, 0.9, 0.9, 0.3, zinc, tint('#5d605f'), Face.metal)
+      for (const s of [0.45, 1]) block(x + s, z + s - 0.7, 0.28, 0.28, 0.65, zinc, tint('#222426'), Face.plain)
+    } else if (k < 0.8) {
+      // satellite dish: the face and, a little behind it, the back
+      const turn = rnd() * 6.3,
+        face: V[] = Array.from({ length: 7 }, (_, i) => {
+          const t = (i / 7) * Math.PI * 2,
+            u = Math.cos(t) * 0.75,
+            v = Math.sin(t) * 0.75
+          return [
+            x + Math.cos(turn) * u - Math.sin(turn) * v * 0.55,
+            y + 0.85 + v * 0.8,
+            z + Math.sin(turn) * u + Math.cos(turn) * v * 0.55,
+          ]
+        })
+      m.paint(tint('#b9bab5')).poly(face)
+      m.paint(tint('#6e7274')).poly(face.map(([px, py, pz]): V => [px, py - 0.03, pz]).reverse())
+      m.paint(tint('#4a4d50'), Face.metal).beam([x, y, z], [x, y + 0.8, z], 0.14)
+    } else if (green && k < 0.93) {
+      block(x, z, Math.min(a, 1.6), Math.min(b, 1.6), 0.45, tint('#7d6450'), tint('#3c3024'), Face.plain)
+      const leaf = city === 'caldera' ? '#4f6a36' : '#3c6634'
+      shrub(m, x, y + 0.35, z, 0.55 + rnd() * 0.45, tint(leaf))
+    } else if (green) {
+      // a shade frame on a terrace
+      m.paint(tint('#b7a58a'))
+      for (const i of [-a / 2, a / 2])
+        for (const q of [-b / 2, b / 2]) m.beam([x + i, y, z + q], [x + i, y + 2.2, z + q], 0.14)
+      for (let i = -a / 2; i <= a / 2 + 0.01; i += a / 3)
+        m.beam([x + i, y + 2.25, z - b / 2 - 0.2], [x + i, y + 2.25, z + b / 2 + 0.2], 0.12)
+    } else {
+      block(x, z, a * 0.6, b * 0.6, 0.55, pale, tint('#8d8a83'), Face.metal)
     }
-    if (pick > 0.35) return
-    const [x, z] = spot(2.6)
-    m.paint(tint('#c9b08a'))
-    for (const i of [-2, 2])
-      for (const k of [-1.4, 1.4]) m.beam([x + i, y, z + k], [x + i, y + 2.3, z + k], 0.16)
-    for (let i = -2; i <= 2; i += 2) m.beam([x + i, y + 2.35, z - 1.7], [x + i, y + 2.35, z + 1.7], 0.14)
-  } else if (city === 'lumen' || city === 'axis') {
-    for (let i = 0; i < 3; i++) {
-      const z = cz - d * 0.28 + i * d * 0.2
-      m.paint(tint('#16294a'), Face.metal).poly([
-        [cx - w * 0.3, y + 0.35, z + 1.4],
-        [cx + w * 0.3, y + 0.35, z + 1.4],
-        [cx + w * 0.3, y + 1.1, z],
-        [cx - w * 0.3, y + 1.1, z],
-      ])
-    }
-  } else {
-    // water tank on legs
-    const [x, z] = spot(1.8),
-      r = 1 + rnd() * 0.6
-    m.paint(tint('#4a4d50'), Face.metal)
-    for (const i of [-1, 1])
-      for (const k of [-1, 1])
-        m.beam([x + i * r * 0.6, y, z + k * r * 0.6], [x + i * r * 0.6, y + 1.6, z + k * r * 0.6], 0.14)
-    m.paint(tint(city === 'ferrum' ? '#7a4a30' : '#b8b2a2'), Face.metal).cyl(x, z, r, y + 1.6, y + 3.5, 10)
-    m.cone(oval(x, z, r * 1.05, r * 1.05, 10), y + 3.5, [x, y + 4.3, z])
   }
-  if (rnd() < 0.5) {
-    const [x, z] = spot(1)
-    m.paint(tint('#70757a'), Face.metal).beam([x, y, z], [x, y + 4 + rnd() * 4, z], 0.14, 0.05)
-    m.paint(accent, Face.lamp).box(x, z, 0.3, 0.3, y + 4, y + 4.3)
+  if (rnd() < 0.3) {
+    const x = cx + (rnd() - 0.5) * (w - 1),
+      z = cz + (rnd() - 0.5) * (d - 1)
+    m.paint(tint('#70757a'), Face.metal).beam([x, y, z], [x, y + 3 + rnd() * 3, z], 0.12, 0.05)
+    m.paint(accent, Face.lamp).box(x, z, 0.25, 0.25, y + 3, y + 3.25)
   }
 }

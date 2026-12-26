@@ -87,6 +87,11 @@ export const presets: Record<Weather, Preset> = {
     rain: 1,
   },
 }
+// Air scatters blue first: distance turns cool before it turns pale.
+T.ShaderChunk.fog_fragment = T.ShaderChunk.fog_fragment.replace(
+  'gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );',
+  'gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, 1. - pow( vec3( 1. - fogFactor ), vec3( .8, 1., 1.26 ) ) );',
+)
 /** Tiling smooth noise for the storm's cloud layers. */
 function cloudNoise() {
   const n = 256,
@@ -225,19 +230,29 @@ gl_FragColor=vec4(c,1.);
     state.lamps.value = p.lamps
   }
   /** The cities need ground haze over several kilometres while keeping the downward sensor clear.
-   * A lower ambient fill leaves a legible shadow side on the sunlit districts. */
+   * Sky light fills the shadow side; the soft shade of the final picture gives it depth. */
   function cityLighting() {
     const name = state.name
     const [light, ambient, layer, fog] = {
-      day: [0.91, 0.34, 0.00049, '#a1b4bc'],
-      dusk: [0.94, 0.45, 0.00059, '#ae9288'],
-      night: [1, 0.94, 0.00048, '#26394a'],
-      storm: [0.96, 0.67, 0.00081, '#73838d'],
+      day: [1.32, 0.62, 0.00036, '#a3b9cb'],
+      dusk: [1.45, 0.8, 0.00042, '#b3a59b'],
+      night: [1.25, 1.1, 0.0004, '#22344a'],
+      storm: [1, 0.86, 0.00066, '#7a8890'],
     }[name] as [number, number, number, string]
     scene.environmentIntensity *= ambient
     sun.intensity *= light
     sun.shadow.bias = -0.00013
-    fill.intensity *= 0.74
+    // A lower morning sun: longer shadows show the height of every roof from above.
+    if (name === 'day') {
+      const flat = Math.hypot(direction.x, direction.z),
+        up = (35 * Math.PI) / 180
+      direction.set((direction.x / flat) * Math.cos(up), Math.sin(up), (direction.z / flat) * Math.cos(up))
+    } else if (name === 'dusk') {
+      const flat = Math.hypot(direction.x, direction.z),
+        up = (15 * Math.PI) / 180
+      direction.set((direction.x / flat) * Math.cos(up), Math.sin(up), (direction.z / flat) * Math.cos(up))
+    }
+    fill.intensity *= 0.9
     const haze = scene.fog as T.FogExp2
     haze.color.set(fog)
     dome.material.uniforms.fog.value.copy(haze.color)

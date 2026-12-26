@@ -149,6 +149,11 @@ export const failures: Record<Failure, string> = {
     'The rescue drone was lost. Engage the closest threats first and use the jammer if a drone slips through.',
   landmark: 'The city landmark was destroyed. Keep fire away from protected sites.',
 }
+/** Flights without a convoy get advice that fits them. */
+export const failureText = (why: Failure, op: Pick<Operation, 'count'>) =>
+  why === 'time' && !op.count
+    ? 'The rescue window closed. Use T to jump to the next contact, and stay on it until the task is done.'
+    : failures[why]
 export interface Observation {
   distance: number
   vehicles: number
@@ -370,7 +375,7 @@ export function makeRules(op: Operation, difficulty: Difficulty, roadLength: num
       civilianDead: s.dead,
       civilianHurt: s.injured,
       title: won ? op.name + ' complete' : op.name + ' interrupted',
-      summary: s.reason ? failures[s.reason] : op.ending,
+      summary: s.reason ? failureText(s.reason, op) : op.ending,
     }
   }
   return { state, current, advance, meter, result, total, minimum, tune }

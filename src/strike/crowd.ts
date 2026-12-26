@@ -139,6 +139,11 @@ if(streetPower>.01){
         '#include <opaque_fragment>',
         'outgoingLight=mix(outgoingLight,vec3(1.9)*vLook.y*(.72+.28*normal.z),infra);\n#include <opaque_fragment>',
       )
+      // The city camera reads body heat from a negative alpha.
+      .replace(
+        '#include <dithering_fragment>',
+        '#include <dithering_fragment>\ngl_FragColor.a=mix(1.,-1.,vLook.y);',
+      )
   }
   material.customProgramCacheKey = () => 'crowd' + colour
 }

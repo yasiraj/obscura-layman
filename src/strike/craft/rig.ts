@@ -3,7 +3,7 @@ import * as T from 'three'
 import type { Craft } from '../contract'
 import type { Part } from './kit'
 import type { P3, Skin } from './sheet'
-import { blur, flame, glass, surface, type Uniforms } from './surface'
+import { blur, contactShadow, flame, glass, surface, wake, type Uniforms } from './surface'
 
 export interface Piece {
   name: string
@@ -23,6 +23,10 @@ export interface Style {
   pieces?: Piece[]
   glass?: T.BufferGeometry
   glassLook?: [string, number]
+  /** stands on the ground, so it gets a contact shadow */
+  ground?: boolean
+  /** exhaust point, length and half width of the haze trail */
+  wake?: [P3, number, number]
   flame?: T.BufferGeometry
   blur?: T.BufferGeometry
   dirt?: [number, number, number, number]
@@ -49,6 +53,8 @@ export class Rig implements Craft {
   private extra: T.Material[] = []
   private flame?: T.ShaderMaterial
   private pane?: T.Mesh
+  private shade?: ReturnType<typeof contactShadow>
+  private trail?: ReturnType<typeof wake>
   private disc?: T.Mesh
   private last = -1
   private gone = false
@@ -89,6 +95,18 @@ export class Rig implements Craft {
     this.disc = add(style.blur, blur, 'rotor-blur')
     const f = add(style.flame, () => (this.flame = flame()), 'flame')
     if (f) f.frustumCulled = false
+    if (style.ground) {
+      this.shade = contactShadow()
+      const m = this.shade.mesh
+      m.name = 'contact'
+      m.scale.set(this.half.x * 3.1, 1, this.half.z * 2.6)
+      m.position.y = 0.045
+      this.root.add(m)
+    }
+    if (style.wake) {
+      this.trail = wake(...style.wake)
+      this.root.add(this.trail.mesh)
+    }
     this.lamps(0)
     this.update(0, { throttle: 0, damage: 0 })
   }
@@ -144,6 +162,10 @@ export class Rig implements Craft {
       this.disc.visible = state.throttle > 0.05 && hurt < 0.7
       ;(this.disc.material as T.MeshBasicMaterial).opacity = 0.05 + state.throttle * 0.13
     }
+    if (this.trail) {
+      this.trail.mesh.visible = state.throttle > 0.05 && hurt < 0.95
+      this.trail.time.value = (this.trail.time.value + dt) % 100
+    }
     if (this.flame) {
       const u = this.flame.uniforms
       u.time.value = (u.time.value + dt) % 100
@@ -157,6 +179,8 @@ export class Rig implements Craft {
     this.root.removeFromParent()
     this.material.dispose()
     this.extra.forEach((m) => m.dispose())
+    this.shade?.release()
+    this.trail?.dispose()
     this.release()
   }
 }

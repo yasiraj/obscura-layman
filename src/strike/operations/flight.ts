@@ -8,6 +8,7 @@ import { makeStage, type Flight, type Tools } from '../stage'
 import { clamp } from '../util'
 import type { Weather } from '../weather'
 import { cityFor, operationFor, operations } from './briefs'
+import { campaignBook } from './logbook'
 import { makeConvoy } from './convoy'
 import { makeDefence } from './defence'
 import { makeDirector } from './director'
@@ -16,7 +17,7 @@ import { makeGimbal } from './gimbal'
 import { makeInstruments } from './instruments'
 import { makePayload } from './payload'
 import { makeRoute } from './route'
-import { failures, makeRules, type Feedback, type Observation } from './rules'
+import { failureText, makeRules, type Feedback, type Observation } from './rules'
 import type { Kind } from './shots'
 
 export async function makeMeridian(
@@ -77,7 +78,8 @@ export async function makeMeridian(
   let gone = false
   const call = (kind: Kind, words?: string) => {
     film = kind
-    const t = kind === 'turn' ? field.focus() : field.anchor()
+    // A search must not show which beacon is the true one.
+    const t = kind === 'turn' ? (field.pins[0]?.target ?? field.focus()) : field.anchor()
     sound.hush()
     hud.caption(null)
     instruments.cut(true)
@@ -124,8 +126,12 @@ export async function makeMeridian(
   function feedback(what: Feedback | undefined) {
     if (s.outcome !== 'active') {
       mission.state.stage = s.outcome
-      if (s.outcome === 'won') call('win')
-      else call('loss', failures[s.reason!])
+      if (s.outcome === 'won') {
+        // Kept at once, so leaving during the last scene cannot lose the flight.
+        const r = run.result(mission.state.shots, mission.state.hits)
+        campaignBook.complete(op, { rating: r.rating, score: r.score, difficulty: settings.difficulty })
+        call('win')
+      } else call('loss', failureText(s.reason!, op))
       return
     }
     if (what === 'next') {

@@ -7,6 +7,7 @@ import {
   budget,
   brief,
   failures,
+  failureText,
   formatTime,
   incoming,
   isMoving,
@@ -247,4 +248,9 @@ test('campaign log keeps the best completed attempt and resumes after reload or 
   temporary.complete(first, best)
   assert.equal(temporary.data.focus, operations[1].id)
   assert.deepEqual(temporary.data.best[first.id], best)
+})
+
+test('a flight without a convoy never gets convoy advice', () => {
+  for (const op of operations.filter((o) => !o.count)) assert.doesNotMatch(failureText('time', op), /convoy/)
+  assert.equal(failureText('time', { count: 3 }), failures.time)
 })

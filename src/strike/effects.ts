@@ -36,7 +36,7 @@ export function makeEffects(ctx: Context, ground?: (x: number, z: number) => num
   const noise = makeNoise()
   const book = bakeFlipbook(renderer, noise)
   const L = light()
-  const puffs = puffLayer(N, book.textures, L)
+  const puffs = puffLayer(N, book.textures, noise, L)
   const streaks = streakLayer(STREAKS)
   const marks = markLayer(MARKS, noise, L)
   const ribbons = ribbonLayer(TRAILS * TRAIL_POINTS, noise, L)
@@ -303,7 +303,7 @@ export function makeEffects(ctx: Context, ground?: (x: number, z: number) => num
       o = marks.data
     markAt = (markAt + 1) % MARKS
     const e = size * 0.5
-    const land = ground && kind < 2
+    const land = ground && kind < 2 && Math.abs(y - ground(x, z)) < 1
     o[p] = x
     o[p + 1] = y
     o[p + 2] = z
@@ -568,7 +568,7 @@ export function makeEffects(ctx: Context, ground?: (x: number, z: number) => num
       d.s0 = R * lerp(0.2, 0.12, k)
       d.s1 = R * span(0.62, 0.95) * (1 - k * 0.4)
       d.grow = 0.42
-      d.life = span(8, 13) * (0.5 + 0.5 * Math.min(1, R / 20))
+      d.life = span(8, 13) * (0.75 + 0.25 * Math.min(1, R / 20))
       d.heat = 0.95 * (1 - k * 1.3)
       d.cool = 0.5
       d.rise = 0.25
@@ -584,7 +584,7 @@ export function makeEffects(ctx: Context, ground?: (x: number, z: number) => num
     }
   }
   function dust(x: number, y: number, z: number, R: number, concrete: boolean) {
-    const c = concrete ? [0.42, 0.41, 0.39] : [0.35, 0.28, 0.2]
+    const c = concrete ? [0.33, 0.29, 0.24] : [0.3, 0.23, 0.16]
     const n = Math.round(24 + 44 * Math.min(1, R / 20))
     for (let i = 0; i < n; i++) {
       const a = ((i + rnd()) / n) * 6.283,
@@ -601,7 +601,7 @@ export function makeEffects(ctx: Context, ground?: (x: number, z: number) => num
       d.grow = 2.2
       d.stretch = 1.5
       d.life = span(2.6, 5.5) * (0.5 + 0.5 * Math.min(1, R / 20))
-      d.alpha = span(0.3, 0.58)
+      d.alpha = span(0.22, 0.46)
       d.floor = y
       d.soft = R * 0.2
       d.f0 = span(6, 10)
@@ -647,6 +647,33 @@ export function makeEffects(ctx: Context, ground?: (x: number, z: number) => num
         tint(c[0] * k, c[1] * k, c[2] * k)
         emit()
       }
+    }
+  }
+  /** Thin brown-grey air left over the spot, drifting off downwind long after the smoke has risen. */
+  function linger(x: number, y: number, z: number, R: number, floor: number) {
+    for (let i = 0, n = Math.round(4 + 8 * Math.min(1, R / 20)); i < n; i++) {
+      const a = rnd() * 6.283,
+        r = R * 1.3 * Math.sqrt(rnd())
+      draft(x + Math.cos(a) * r, y + R * span(0.15, 0.9), z + Math.sin(a) * r)
+      d.age = -span(0.8, 3)
+      d.vx = Math.cos(a) * R * 0.07
+      d.vz = Math.sin(a) * R * 0.07
+      d.drag = 0.4
+      d.blow = 0.45
+      d.s0 = R * 0.45
+      d.s1 = R * span(0.75, 1.15)
+      d.grow = 0.2
+      d.life = span(15, 26)
+      d.rise = 2.5
+      d.f0 = 8
+      d.f1 = 14
+      d.fade = 0.2
+      d.alpha = span(0.2, 0.34)
+      d.floor = floor
+      d.soft = R * 0.4
+      d.shade = shadeOf(Math.cos(a), 0.5, Math.sin(a))
+      tint(0.19, 0.17, 0.145)
+      emit()
     }
   }
   /** Tall ragged column: a thin core, many separate jets that peel off, a low ring of surge, then mist that hangs and drifts. */
@@ -884,7 +911,10 @@ export function makeEffects(ctx: Context, ground?: (x: number, z: number) => num
       floor,
       type === 'fuel' ? 0.05 : 0.13,
     )
-    mark(x, y + 0.06, z, R * 0.8, 240, 0)
+    linger(x, y, z, R, floor)
+    // A wide faint burn with a darker seat in the middle of it.
+    mark(x, y + 0.06, z, R * 2.1, 240, 0, 0.75)
+    mark(x, y + 0.08, z, R * 0.85, 240, 0)
   }
 
   // ---- lasting fires
@@ -977,8 +1007,8 @@ export function makeEffects(ctx: Context, ground?: (x: number, z: number) => num
           r = s * 0.35 * rnd()
         draft(e.x + Math.cos(a) * r, e.y + s * 0.75, e.z + Math.sin(a) * r)
         d.vy = s * span(0.6, 0.95) + 3
-        d.vx = wind.x * 0.4
-        d.vz = wind.z * 0.4
+        d.vx = wind.x * 0.4 + span(-0.4, 0.4) * s
+        d.vz = wind.z * 0.4 + span(-0.4, 0.4) * s
         d.drag = 0.16
         d.lift = 0.25 + s * 0.03
         d.s0 = s * 0.38
@@ -988,7 +1018,7 @@ export function makeEffects(ctx: Context, ground?: (x: number, z: number) => num
         d.rise = 0.7
         d.f0 = 1
         d.f1 = 13
-        d.alpha = 0.9 * power
+        d.alpha = span(0.55, 0.92) * power
         d.fade = 0.35
         d.floor = e.y
         d.soft = s * 0.1
@@ -1257,6 +1287,7 @@ export function makeEffects(ctx: Context, ground?: (x: number, z: number) => num
     fall = new T.Vector3(),
     shift = rains.u.shift.value as T.Vector3
   const base = new T.Vector3()
+  let lensWide = 1
   function rain(amount: number, v: T.Vector3) {
     wet = clamp(amount)
     speedOf.copy(v)
@@ -1271,7 +1302,8 @@ export function makeEffects(ctx: Context, ground?: (x: number, z: number) => num
     shift.set((base.x - eye.x) % 1820, (base.y - eye.y) % 1820, (base.z - eye.z) % 1820)
     const s = (rains.u.streak.value as T.Vector3).copy(fall).sub(speedOf)
     const m = s.length()
-    s.multiplyScalar(clamp(m * 0.045, 0.35, 6) / Math.max(m, 0.1))
+    // A long lens magnifies each streak, so it is drawn shorter there.
+    s.multiplyScalar((clamp(m * 0.045, 0.35, 6) * lensWide) / Math.max(m, 0.1))
     rains.u.amount.value = 0.45 + 0.55 * wet
     rains.g.instanceCount = Math.round(RAIN * wet)
   }
@@ -1360,6 +1392,7 @@ export function makeEffects(ctx: Context, ground?: (x: number, z: number) => num
       moveFlares(dt)
       moveChunks(dt)
       movePuffs(dt, camera)
+      lensWide = clamp(1.6 / camera.projectionMatrix.elements[5], 0.04, 1)
       moveRain(dt)
       for (const a of lamps) {
         a.age += dt

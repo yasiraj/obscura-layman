@@ -51,12 +51,12 @@ const mesh = (g: T.BufferGeometry, m: T.Material, order: number) => {
 
 /** a: xyz size | b: angle frame erosion opacity(<0 = glow) | c: albedo heat | d: shade floor stretch variant | e: direction, softness */
 export const PUFF = 20
-export function puffLayer(capacity: number, book: T.Texture[], l: Light) {
+export function puffLayer(capacity: number, book: T.Texture[], noise: T.Texture, l: Light) {
   const { g, data, buffer } = quads(capacity, PUFF, ['a', 'b', 'c', 'd', 'e'])
   const m = new T.ShaderMaterial({
     ...premultiplied,
     fog: true,
-    uniforms: { ...l, ...fog(), A: { value: book[0] }, B: { value: book[1] } },
+    uniforms: { ...l, ...fog(), A: { value: book[0] }, B: { value: book[1] }, noise: { value: noise } },
     vertexShader: `attribute vec4 a,b,c,d,e;uniform vec3 sunDir;uniform vec4 lamps[2];varying float near;
 varying vec2 q;varying vec4 vb,vc;varying vec3 sl,ul;varying vec4 vd;varying float dist,high,soft;
 void main(){q=position.xy;vb=b;vc=c;vd=d;soft=e.w;vec4 mv=viewMatrix*vec4(a.xyz,1.);float s=sin(b.x),k=cos(b.x);vec2 r=vec2(k,s),u=vec2(-s,k);float len=1.;
@@ -66,9 +66,9 @@ mv.xy+=(r*q.x+u*q.y*len)*a.w;dist=length(mv.xyz);
 vec3 S=mat3(viewMatrix)*sunDir,U=mat3(viewMatrix)*vec3(0.,1.,0.);sl=vec3(dot(S.xy,r),dot(S.xy,u),S.z);ul=vec3(dot(U.xy,r),dot(U.xy,u),U.z);
 high=a.y+(vec4(mv.xy-(viewMatrix*vec4(a.xyz,1.)).xy,0.,0.)*viewMatrix).y-d.y;
 gl_Position=projectionMatrix*mv;}`,
-    fragmentShader: `${FOG}uniform sampler2D A,B;uniform vec3 sunCol,skyCol,bounce;
+    fragmentShader: `precision highp sampler3D;${FOG}uniform sampler2D A,B;uniform sampler3D noise;uniform vec3 sunCol,skyCol,bounce;
 varying vec2 q;varying vec4 vb,vc;varying vec3 sl,ul;varying vec4 vd;varying float dist,high,soft,near;
-vec2 at(float f){return (vec2(mod(f,8.),floor(f/8.))+clamp(q*.5+.5,.006,.994))/8.;}
+vec2 at(float f,vec2 w){return (vec2(mod(f,8.),floor(f/8.))+clamp(w*.5+.5,.006,.994))/8.;}
 float six(vec3 l,vec3 p,vec3 n){vec3 a=max(l,0.),b=max(-l,0.);return dot(a*a,p)+dot(b*b,n);}
 vec3 fire(float t){t=clamp(t,0.,1.3);return vec3(1.,.30,.035)*pow(t,1.7)*4.2+vec3(1.,.52,.14)*pow(max(t-.45,0.),2.)*17.+vec3(.8,.8,.8)*pow(max(t-.86,0.),2.)*50.;}
 void main(){
@@ -76,13 +76,17 @@ void main(){
  float h=haze(dist);
  if(vb.w<0.){float r=length(q);if(r>1.)discard;float g=pow(1.-r,3.)*.35+exp(-r*r*30.);vec3 c=vc.rgb*g*-vb.w*(1.-h);
   gl_FragColor=vec4(c,1.);${FINISH}gl_FragColor=vec4(max(gl_FragColor.rgb-.002,0.)*smoothstep(1.,.75,r),0.);return;}
- float f=clamp(vb.y,0.,14.99),i=floor(f),m=f-i;float o=vd.w*16.;vec2 u0=at(o+i),u1=at(o+i+1.);
+ float f=clamp(vb.y,0.,14.99),i=floor(f),m=f-i;float o=vd.w*16.;
+ // Turbulence drags the silhouette about, so no two puffs read as the same round ball. One fetch, for weak GPUs.
+ if(dot(q,q)>1.)discard;
+ vec4 n=texture(noise,vec3(q*.85+vd.w*.37,vb.x*.11+vd.w*.21));
+ vec2 w=q*1.1+(n.gb-.45)*.44;vec2 u0=at(o+i,w),u1=at(o+i+1.,w);
  vec4 a=mix(texture2D(A,u0),texture2D(A,u1),m);
  if(a.a<.01)discard;
  vec4 b=mix(texture2D(B,u0),texture2D(B,u1),m);
- float e=(1.-vb.z)*.85;float al=smoothstep(e,e+mix(1.,.6,vb.z),a.a)*vb.w*fade;
+ float e=(1.-vb.z)*.85;float al=smoothstep(e,e+1.,a.a*(1.+(n.a-.45)*.45))*vb.w*fade*smoothstep(1.,.55,length(q));
  if(al<.004)discard;
- vec3 c=vc.rgb*(sunCol*six(sl,a.rgb,b.rgb)*vd.x+skyCol*(.35+.65*six(ul,a.rgb,b.rgb))*(.55+.45*vd.x)+bounce*six(-ul,a.rgb,b.rgb)+vec3(1.,.5,.2)*near*(.3+.7*a.b));
+ vec3 c=vc.rgb*(sunCol*six(sl,a.rgb,b.rgb)*vd.x+skyCol*(.35+.65*six(ul,a.rgb,b.rgb))*(.55+.45*vd.x)+bounce*six(-ul,a.rgb,b.rgb)+vec3(1.,.5,.2)*near*(.3+.7*a.b))*(.68+.64*n.g);
  float t=vc.a>0.?vc.a*(.52+.85*b.a)-.20:0.;
  vec3 f1=fire(t);c=mix(c,fogColor,h)+f1*(1.-h);
  float add=clamp(t*1.3-.35,0.,.75);

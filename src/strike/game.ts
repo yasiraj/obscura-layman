@@ -100,6 +100,7 @@ export function startGame(host: HTMLElement) {
   const spared: T.Object3D[] = []
   function trim(on: boolean) {
     const scene = flight!.stage.scene
+    flight!.stage.world.root.userData.lean = on
     if ((trimmed === scene) === on) return
     trimmed = on ? scene : null
     if (on) {

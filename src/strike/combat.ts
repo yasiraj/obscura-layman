@@ -248,15 +248,26 @@ export function makeCombat(ground: (x: number, z: number) => number) {
 }
 export type Combat = ReturnType<typeof makeCombat>
 
-/** Without missiles and bombs a goal can become impossible, so half a load arrives after a wait. */
-export function makeResupply(ammo: Record<Weapon, number>, wait = 20) {
+/** Without missiles and bombs a goal can become impossible, so half a load arrives after a wait.
+ * With `each`, every weapon is refilled by itself: a back-seater cannot use up bombs on aircraft to force a rearm. */
+export function makeResupply(ammo: Record<Weapon, number>, wait = 20, each = false) {
   const half = Object.fromEntries(Object.entries(ammo).map(([k, n]) => [k, Math.ceil(n / 2)])) as Record<
     Weapon,
     number
   >
   let clock = 0
+  const clocks: Record<Weapon, number> = { cannon: 0, missile: 0, bomb: 0 }
   /** `busy` while a friendly missile or bomb is still flying: it may finish the job. */
   return (dt: number, busy: boolean): 'empty' | 'filled' | null => {
+    if (each) {
+      let news: 'empty' | 'filled' | null = null
+      for (const k of Object.keys(half) as Weapon[]) {
+        if (ammo[k] > 0) clocks[k] = 0
+        else if ((clocks[k] += dt) >= wait) ((ammo[k] = half[k]), (clocks[k] = 0), (news = 'filled'))
+        else if (clocks[k] === dt) news ??= 'empty'
+      }
+      return news
+    }
     if (ammo.missile > 0 || ammo.bomb > 0 || busy) return ((clock = 0), null)
     const first = clock === 0
     clock += dt
