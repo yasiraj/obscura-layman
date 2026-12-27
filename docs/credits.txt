@@ -55,6 +55,10 @@ https://polyhaven.com
 More leaves: ambientCG LeafSet014 and LeafSet019, CC0. https://ambientcg.com
 These were cropped, recoloured and combined into the game's own textures.
 Radio voices: synthetic speech made with the Kokoro-82M model (Apache-2.0).
+False Passage voices, and some pilot and team lines: performances cut and
+mixed for the game.
+False Passage room light: calculated ahead of time in Blender Cycles from the
+game's own floor plans. Its people, rooms and equipment are made in code.
 Interface icons: Lucide (ISC licence).
 Buildings, aircraft, vehicles, ships, effects, music and sounds are original
 and made in code.

@@ -6,6 +6,9 @@ const STEPS = [1, 0.88, 0.77, 0.67, 0.58, 0.5, 0.43]
 /** Frames per measurement, and frames skipped after a change. */
 const COUNT = 30
 const SETTLE = 8
+/** A very slow picture is judged sooner: this many frames once they have taken this long in all. */
+const FEW = 9
+const LONG = 600
 const SMOOTH = 20.5
 /** Share of late frames that shows as a regular hitch, and how many steps may be given up to lose it. */
 const HITCH = 0.09
@@ -16,6 +19,7 @@ export function makePace(first: number) {
   let least = first
   let at = 0
   let times: number[] = []
+  let spent = 0
   let settle = SETTLE
   /** A short test at the lowest sharpness: how slow it was before. */
   let before = 0
@@ -113,12 +117,14 @@ export function makePace(first: number) {
       settle = SETTLE
       climbed = strained = false
       times = []
+      spent = 0
     },
     /** Call with the time since the last frame. True when `scale` changed. */
     frame(ms: number) {
       // Loading and hidden tabs say nothing about the picture.
       if (ms > 400) {
         times = []
+        spent = 0
         settle = SETTLE
         return false
       }
@@ -127,10 +133,12 @@ export function makePace(first: number) {
         return false
       }
       times.push(ms)
-      if (times.length < COUNT) return false
+      spent += ms
+      if (times.length < COUNT && (times.length < FEW || spent < LONG)) return false
       const now = median(times)
-      const late = times.filter((t) => t > Math.max(25, now * 1.5)).length / COUNT
+      const late = times.filter((t) => t > Math.max(25, now * 1.5)).length / times.length
       times = []
+      spent = 0
       return judge(now, late)
     },
   }

@@ -1,6 +1,7 @@
 /** Every radio line in the game. All names, places, forces and events are invented.
- * Voices are rendered from this file by scripts/strike/voices.py; the file name is the id.
+ * Edited performances in dialogue.json take precedence over the scratch script. The file name is the id.
  * Ids that mission.ts announces are used here unchanged. */
+import takes from './raids/dialogue.json' with { type: 'json' }
 import { dispatches } from './operations/dispatch.ts'
 import { operations } from './operations/briefs.ts'
 import type { RadioLine } from './contract'
@@ -198,6 +199,7 @@ for (const op of [...operations, ...dispatches]) {
   script[op.id + '-turn'] = [op.number % 2 ? 'Lead' : 'Analyst', op.turn]
   script[op.id + '-win'] = ['Lead', op.ending]
 }
+Object.assign(script, takes)
 export const lines: Record<string, RadioLine> = Object.fromEntries(
   Object.entries(script).map(([id, [who, text]]) => [id, { id, who, text }]),
 )

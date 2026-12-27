@@ -5,6 +5,10 @@ import { Offline, warm } from './bytes'
 import { makeHud, type Settings } from './hud'
 import { makeInput } from './input'
 import { places } from './maps'
+import { raidFor } from './raids/campaign'
+import { makeRaid } from './raids/flight'
+import { passage } from './raids/record'
+import { roomFiles } from './raids/walls'
 import { ticketFor } from './operations/dispatch'
 import { cityFor, type Operation } from './operations/briefs'
 import { makeMeridian } from './operations/flight'
@@ -87,6 +91,7 @@ export function startGame(host: HTMLElement) {
     const scene = wanted() * sharp.scale
     // The last step always draws at screen resolution, so grain and edges stay crisp.
     const out = size(Math.max(scene, Math.min(devicePixelRatio, q === 'low' ? 1.5 : 2)))
+    if (tools) tools.scale = scene / Math.max(scene, Math.min(devicePixelRatio, q === 'low' ? 1.5 : 2))
     renderer.setPixelRatio(1)
     renderer.setSize(...out, false)
     post.resize(...size(scene), q, ...out)
@@ -129,7 +134,7 @@ export function startGame(host: HTMLElement) {
     for (const k of ['master', 'voice', 'music', 'effects'] as const) sound.volume(k, s.volume[k])
   }
 
-  async function load(craft: 'drone' | 'jet', settings: Settings, keep: Tools['mission'] | null) {
+  async function load(craft: 'drone' | 'jet' | 'raid', settings: Settings, keep: Tools['mission'] | null) {
     state = 'loading'
     input.stop()
     hud.pause(false)
@@ -142,18 +147,21 @@ export function startGame(host: HTMLElement) {
     sound.pause(false)
     const free = settings.mode === 'free'
     followUp = undefined
+    const raid = craft === 'raid' ? raidFor(settings.raid) : null
     const ticket = ticketFor(settings)
     const metro =
       ticket?.city ??
       (craft === 'drone' && free && settings.city && settings.city !== 'amara' ? cityFor(settings.city) : null)
     const story = stories[free || ticket ? 'harbour' : settings.story]
     const map = free ? settings.map : story.jet.map
-    const title = metro?.name ?? (craft === 'drone' ? 'Port Amara' : places[map])
-    const note = ticket
-      ? ticket.name + '  /  Warden 3'
-      : craft === 'drone'
-        ? 'Warden 3 is climbing to its station'
-        : (Object.values(stories).find((s) => s.jet.map === map) ?? story).jet.loading
+    const title = raid?.place ?? metro?.name ?? (craft === 'drone' ? 'Port Amara' : places[map])
+    const note = raid
+      ? raid.name + '  /  ' + raid.time
+      : ticket
+        ? ticket.name + '  /  Warden 3'
+        : craft === 'drone'
+          ? 'Warden 3 is climbing to its station'
+          : (Object.values(stories).find((s) => s.jet.map === map) ?? story).jet.loading
     hud.loading(0, title, note)
     await breathe()
     flight?.dispose()
@@ -173,7 +181,8 @@ export function startGame(host: HTMLElement) {
         settings,
         free,
         map,
-        mission: keep ?? makeMission(settings.difficulty, craft, free, story, !!metro),
+        mission:
+          keep ?? makeMission(settings.difficulty, craft === 'jet' ? 'jet' : 'drone', free, story, !!metro),
       }
       const weather = ticket
         ? ticket.weather
@@ -183,7 +192,8 @@ export function startGame(host: HTMLElement) {
             ? 'day'
             : story.jet.weather
       const make = metro ? makeMeridian : craft === 'drone' ? makePatrol : makeSortie
-      flight = await make(tools, weather, (f) => hud.loading(0.58 + f * 0.3, title, note))
+      const step = (f: number) => hud.loading(0.58 + f * 0.3, title, note)
+      flight = raid ? await makeRaid(tools, step) : await make(tools, weather, step)
       refresh()
       hud.loading(0.92, title, note)
       await breathe()
@@ -248,11 +258,13 @@ export function startGame(host: HTMLElement) {
     hud.show('title')
   }
   const first = (s: Settings) =>
-    s.mode === 'campaign' || s.mode === 'dispatch'
-      ? 'drone'
-      : s.mode === 'free'
-        ? s.craft
-        : stories[s.story].flights[0].craft
+    s.mode === 'ground'
+      ? 'raid'
+      : s.mode === 'campaign' || s.mode === 'dispatch'
+        ? 'drone'
+        : s.mode === 'free'
+          ? s.craft
+          : stories[s.story].flights[0].craft
   const begin = (s: Settings) => {
     sound.start()
     sound.hush()
@@ -261,6 +273,7 @@ export function startGame(host: HTMLElement) {
     delete s.revisit
     const ticket = ticketFor(s)
     if (ticket) bookFor(s.mode).select(ticket.id)
+    if (s.mode === 'ground') passage.select(raidFor(s.raid).id)
     void load(first(last), last, null)
   }
   hud.on = {
@@ -274,7 +287,13 @@ export function startGame(host: HTMLElement) {
     },
     resume,
     next: () => {
-      if (!followUp || state !== 'result') return
+      if (state !== 'result') return
+      if (last.mode === 'ground') {
+        hud.settings.raid = passage.data.focus
+        delete hud.settings.gear
+        return begin(hud.settings)
+      }
+      if (!followUp) return
       Object.assign(
         hud.settings,
         last.mode === 'dispatch'
@@ -331,6 +350,17 @@ export function startGame(host: HTMLElement) {
   }
   hud.best(best)
   function report({ mission, free }: Tools) {
+    if (last.mode === 'ground' && flight?.debrief) {
+      const r = flight.debrief()
+      if (r.won)
+        passage.complete(raidFor(last.raid), {
+          rating: r.rating,
+          score: r.score,
+          difficulty: last.difficulty,
+        })
+      hud.result(r)
+      return
+    }
     const ticket = ticketFor(last)
     if (flight?.debrief && ticket) {
       const r = flight.debrief()
@@ -419,6 +449,27 @@ export function startGame(host: HTMLElement) {
   frame = requestAnimationFrame(loop)
 
   hud.controls([
+    {
+      group: 'Ground · False Passage',
+      items: [
+        ['W A S D', 'Move'],
+        ['Mouse', 'Look  /  click to fire'],
+        ['Right click', 'Hold to aim'],
+        ['Shift', 'Run'],
+        ['C', 'Crouch or stand'],
+        ['Q E', 'Lean around cover'],
+        ['Hold F', 'Open, free, arrest or use'],
+        ['V', 'Order hands up'],
+        ['R', 'Reload'],
+        ['1 2', 'Main weapon or sidearm'],
+        ['G', 'Throw a stun'],
+        ['H', 'Use a medkit'],
+        ['B', 'Mace waits or follows'],
+        ['T', 'Torch'],
+        ['N', 'Night vision'],
+        ['M', 'Floor plan'],
+      ],
+    },
     {
       group: 'Meridian · Drone crew',
       items: [
@@ -547,7 +598,7 @@ export function startGame(host: HTMLElement) {
   refresh()
   hud.show('title')
   // Download while the player reads the menu.
-  void warm([...files, ...voiceFiles], () => !gone && state === 'menu')
+  void warm([...files, ...voiceFiles, ...roomFiles], () => !gone && state === 'menu')
   if (bench) Object.assign(window, { ready: true, begin, load, hud, over: () => state })
   return {
     dispose() {

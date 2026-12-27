@@ -37,6 +37,8 @@ export type Tools = {
   free: boolean
   /** Where the jet flies */
   map: Story['jet']['map']
+  /** Size of the 3D picture against the canvas, for scenes with their own finish */
+  scale?: number
 }
 export type Flight = {
   /** One frame of play */

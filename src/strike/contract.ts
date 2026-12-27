@@ -158,7 +158,23 @@ export interface Effects {
   dispose(): void
 }
 
-export type RadioLine = { id: string; who: 'Overwatch' | 'Analyst' | 'Lead' | 'Wing' | 'Warning'; text: string }
+export type RadioLine = {
+  id: string
+  who:
+    | 'Overwatch'
+    | 'Analyst'
+    | 'Lead'
+    | 'Wing'
+    | 'Warning'
+    | 'Watch'
+    | 'Rook'
+    | 'Mace'
+    | 'Guard'
+    | 'Witness'
+    | 'Vale'
+    | 'Orin'
+  text: string
+}
 export type Cue =
   | 'click'
   | 'lock'

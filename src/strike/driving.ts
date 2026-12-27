@@ -1536,6 +1536,14 @@ function behind(v: Vehicle, town: Town, d: number): object | null {
     z = v.z + Math.cos(v.heading) * d,
     w = v.chassis.wide + SIDE,
     l = v.chassis.long + END
+  // A driver reversing to clear a junction must not back across a closing
+  // escort lane. A driver already in the lane can still reverse out of it.
+  if (
+    town.due &&
+    town.due(x, z, v.heading, w, l) < Infinity &&
+    town.due(v.x, v.z, v.heading, w, l) === Infinity
+  )
+    return town
   if (town.parked && onParked(town.parked, x, z, v.heading, w, l)) return town
   for (const p of peopleBy(town, x, z, l + 1))
     if (!p.hidden && overlaps(x, z, v.heading, w + 0.4, l + 0.4, p.x, p.z, 0, 0.1, 0.1)) return p

@@ -4,7 +4,19 @@ import { makeHand } from './steady'
 export function makeInput(el: HTMLElement) {
   const down = new Set<string>()
   const pressed = new Set<string>()
-  const s = { dx: 0, dy: 0, wheel: 0, fire: false, x: 0, y: 0, locked: false, live: false }
+  const s = {
+    dx: 0,
+    dy: 0,
+    wheel: 0,
+    fire: false,
+    aim: false,
+    x: 0,
+    y: 0,
+    locked: false,
+    live: false,
+    /** On foot the right button aims instead of tracking. */
+    ground: false,
+  }
   const hand = makeHand()
   let release: (() => void) | null = null
   let refused = false
@@ -24,7 +36,7 @@ export function makeInput(el: HTMLElement) {
     if (e.code.startsWith('Meta')) down.clear()
     down.delete(e.code)
   })
-  on('blur', () => (down.clear(), (s.fire = false)))
+  on('blur', () => (down.clear(), (s.fire = s.aim = false)))
   on('mousemove', (e) => {
     if (!s.live) return
     s.dx += e.movementX
@@ -39,9 +51,12 @@ export function makeInput(el: HTMLElement) {
       if (!refused) return
     }
     if (e.button === 0) ((s.fire = true), pressed.add('Fire'))
-    if (e.button === 2) pressed.add('KeyR')
+    if (e.button === 2) s.ground ? (s.aim = true) : pressed.add('KeyR')
   })
-  on('mouseup', (e) => void (e.button === 0 && (s.fire = false)))
+  on('mouseup', (e) => {
+    if (e.button === 0) s.fire = false
+    if (e.button === 2) s.aim = false
+  })
   on('contextmenu', (e) => void (s.live && e.preventDefault()))
   on('wheel', (e) => {
     if (!s.live) return
@@ -98,7 +113,7 @@ export function makeInput(el: HTMLElement) {
     },
     stop() {
       s.live = false
-      s.fire = false
+      s.fire = s.aim = false
       down.clear()
       pressed.clear()
       if (document.pointerLockElement) document.exitPointerLock()

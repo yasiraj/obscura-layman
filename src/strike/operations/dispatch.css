@@ -237,3 +237,19 @@
     font-size: 0.8em;
   }
 }
+
+/* False Passage */
+.gp-act {
+  display: flex;
+  align-items: baseline;
+  gap: 0.8em;
+  padding: 1em 0.9em 0.45em;
+}
+.gp-act:first-child {
+  padding-top: 0.3em;
+}
+.gp-link {
+  padding-left: 0.9em;
+  border-left: 2px solid currentColor;
+  opacity: 0.8;
+}

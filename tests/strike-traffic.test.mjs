@@ -513,3 +513,16 @@ test('two that keep locking up take turns at backing out', () => {
   }
   assert.deepEqual(turns, [0, 1, 0, 1])
 })
+
+test('a driver does not reverse into the reserved lane, but can back out of it', () => {
+  const town = { roads: line, height: () => 0, vehicles: [], people: [], choose: (v, h) => h + 1 }
+  const car = D.makeVehicle(D.makeChassis({ x: 0.92, y: 0.72, z: 2.33 }), 9)
+  D.park(car, town, 0, 1, 0.5)
+  town.vehicles.push(car)
+  const here = car.x
+  town.due = (x) => (x < here - 1 ? 6 : Infinity)
+  assert.equal(D.giveWay(car, town), false)
+  town.due = (x) => (x > here - 1 ? 6 : Infinity)
+  assert.equal(D.giveWay(car, town), true)
+  assert.ok(car.back > 5)
+})

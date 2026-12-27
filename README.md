@@ -24,6 +24,7 @@ The included scenario, Operation Breakwater, is a six-hour maritime exercise in 
 
 `strike.html` is a separate, equally fictional game in the same world. Open it from the gamepad button or the brand menu.
 
+- **False Passage** is a first-person campaign of 12 linked raids: hostage rescues, captures and seizures from a dock office to an old railway station. Move with **W A S D**, aim with the right mouse button, fire with the left and hold **F** to act. **V** orders hands up, **G** throws a stun, **B** tells your partner to wait, **M** opens the floor plan and **N** is night vision. Arrests, evidence and quiet work score higher, and harming a civilian ends the mission.
 - **Meridian** adds 30 voiced drone missions across ten cities, with three flights in each chapter. Choose any chapter, or launch the next mission from your last visit. Your best ratings and scores stay on this device.
 - **Convoy duty** begins with **C** to move or hold the vehicles. Use **T** to track a contact, then hold **J** to jam it or fire after lock with **Space**. **G** returns to the convoy or rescue drone. **F** toggles the live escort camera. **V** cycles sensors. Follow the prompt for **E** to survey, dispatch aid or time a drop.
 - **Original missions** include Glass Harbour, Night Lantern and Long Shadow. In jet missions you are the weapon systems officer. The pilot handles the flight. **C** swaps the targeting pod and rear seat, **R** cycles contacts, **G** selects the mission target, and **F** and **J** operate countermeasures.

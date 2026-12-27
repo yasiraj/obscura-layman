@@ -8,14 +8,19 @@ import type { CityId } from './metro/atlas'
 import type { RadioLine, Side } from './contract'
 import { flag, icon, logo, type IconName } from './icons'
 import { stories, type StoryId } from './stories'
-import { cityPicture, makeHangar } from './operations/hangar'
+import type { Equipment } from './raids/art'
+import { drawRaid, type RaidView } from './raids/overlay'
+import { cityPicture, makeHangar, raidPicture } from './operations/hangar'
 import { drawGuide, type RecoveryGuide } from './operations/guide'
 import { ticketFor } from './operations/dispatch'
 import { campaignBook } from './operations/logbook'
 import { angle, clamp, random } from './util'
 
 export interface Settings {
-  mode: 'mission' | 'free' | 'campaign' | 'dispatch'
+  mode: 'mission' | 'free' | 'campaign' | 'dispatch' | 'ground'
+  /** Which ground mission, and the main weapon taken along */
+  raid?: string
+  gear?: Equipment
   dispatch?: string
   revisit?: Frame
   /** In city Free Play a pilot can take control of the rescue hexacopter. */
@@ -213,7 +218,7 @@ export interface Controls {
   group: string
   items: [keys: string, text: string][]
 }
-export type Screen = 'title' | 'loading' | 'drone' | 'jet' | 'none'
+export type Screen = 'title' | 'loading' | 'drone' | 'jet' | 'raid' | 'none'
 export interface Hud {
   readonly settings: Settings
   /** Assign the callbacks you need */
@@ -231,6 +236,7 @@ export interface Hud {
   /** Call one of these once per frame. The data is read at once and never kept. */
   drone(view: DroneView, dt: number): void
   jet(view: JetView, dt: number): void
+  raid(view: RaidView, dt: number): void
   mission(name: string, callsign: string): void
   /** Safe to call every frame; only changes reach the page. Shows up to four rows. */
   objectives(list: Objective[]): void
@@ -267,6 +273,13 @@ const WHO: Record<RadioLine['who'], string> = {
   Lead: INK,
   Wing: GREEN,
   Warning: RED,
+  Watch: BLUE,
+  Rook: INK,
+  Mace: GREEN,
+  Guard: '#e5a768',
+  Witness: '#f1dfb7',
+  Vale: '#e5a768',
+  Orin: '#e5a768',
 }
 const ENDINGS = {
   partial: 'The targets are down, but the report will not make easy reading.',
@@ -574,7 +587,7 @@ export function makeHud(host: HTMLElement): Hud {
         'div',
         'panel-foot',
         button('Quit to title', 'quit', 'log-out'),
-        button('Restart flight', 'retry', 'rotate-ccw'),
+        button('Restart', 'retry', 'rotate-ccw'),
         resumeButton,
       ),
     ),
@@ -836,7 +849,7 @@ export function makeHud(host: HTMLElement): Hud {
     line(colour, 1.2)
     for (let d = Math.ceil((deg - 34) / 15) * 15; d <= deg + 34; d += 15) {
       const x = W / 2 + (d - deg) * per
-      if (Math.abs(x - W / 2) < 34 * s) continue
+      if (Math.abs(x - W / 2) < 48 * s) continue
       const n = ((d % 360) + 360) % 360
       text(NAMES[n] ?? degrees(n / DEG), x, y + 25 * s, NAMES[n] ? '#fff' : colour, F.small)
     }
@@ -1803,17 +1816,21 @@ export function makeHud(host: HTMLElement): Hud {
       root.dataset.screen = next
       title.hidden = next !== 'title'
       loadScreen.hidden = next !== 'loading'
+      goalPanel.hidden = false
       if (next === 'loading') {
-        const img = cityPicture(
-          ticketFor(settings)?.city.id ??
-            (settings.mode === 'free' && settings.craft === 'drone' ? settings.city : undefined),
-        )
+        const img =
+          settings.mode === 'ground'
+            ? raidPicture(settings.raid)
+            : cityPicture(
+                ticketFor(settings)?.city.id ??
+                  (settings.mode === 'free' && settings.craft === 'drone' ? settings.city : undefined),
+              )
         loadScreen.classList.toggle('mr-loading', !!img)
         loadScreen.style.backgroundImage = img
           ? 'linear-gradient(to top, #080d10 3%, rgba(7,12,16,.52) 60%, rgba(7,12,16,.73)),url("' + img + '")'
           : ''
       }
-      flight.hidden = next !== 'drone' && next !== 'jet'
+      flight.hidden = next !== 'drone' && next !== 'jet' && next !== 'raid'
       pauseScreen.hidden = resultScreen.hidden = true
       cancelAnimationFrame(resultFrame)
       vignette.style.opacity = '0'
@@ -1862,13 +1879,15 @@ export function makeHud(host: HTMLElement): Hud {
         settings.mode === 'dispatch' ||
         (settings.mode === 'free' && settings.city && settings.city !== 'amara')
       const group =
-        screen === 'jet'
-          ? settings.mode === 'free'
-            ? 'Jet · Free'
-            : 'Jet · Weapon'
-          : modern
-            ? 'Meridian'
-            : 'Drone'
+        screen === 'raid'
+          ? 'Ground'
+          : screen === 'jet'
+            ? settings.mode === 'free'
+              ? 'Jet · Free'
+              : 'Jet · Weapon'
+            : modern
+              ? 'Meridian'
+              : 'Drone'
       pauseControls.replaceChildren(
         ...groups
           .filter(
@@ -1906,9 +1925,10 @@ export function makeHud(host: HTMLElement): Hud {
       const story = stories[settings.story]
       const outcome = !data.won ? 'failure' : data.rating === 'C' || dead ? 'partial' : 'success'
       const time = `${Math.floor(data.seconds / 60)}:${String(Math.floor(data.seconds % 60)).padStart(2, '0')}`
+      const again = settings.mode === 'ground' ? 'Play again' : 'Fly again'
       const first = data.next
         ? button(data.next, 'next', 'skip-forward', 'primary')
-        : button('Fly again', 'retry', 'rotate-ccw', 'primary')
+        : button(data.won ? again : 'Try again', 'retry', 'rotate-ccw', 'primary')
       const reading = (picture: IconName, name: string, value: HTMLElement) =>
         h('div', '', h('span', 'name', icon(picture), name), value)
       const section = (picture: IconName, name: string, ...children: Child[]) =>
@@ -1973,7 +1993,15 @@ export function makeHud(host: HTMLElement): Hud {
                       '',
                       harm === 1 ? 'Civilian harmed' : harm ? 'Civilians harmed' : 'No civilians harmed',
                     ),
-                    h('span', '', harm ? `${dead} killed, ${hurt} injured` : 'Every bystander got home.'),
+                    h(
+                      'span',
+                      '',
+                      harm
+                        ? `${dead} killed, ${hurt} injured`
+                        : settings.mode === 'ground' && !data.won
+                          ? 'The rescue is still open.'
+                          : 'Every bystander got home.',
+                    ),
                   ),
                 ),
               ),
@@ -1985,7 +2013,7 @@ export function makeHud(host: HTMLElement): Hud {
           'div',
           'panel-foot',
           button('Quit to title', 'quit', 'log-out'),
-          ...(data.next ? [button('Fly again', 'retry', 'rotate-ccw')] : []),
+          ...(data.next ? [button(again, 'retry', 'rotate-ccw')] : []),
           first,
         ),
       )
@@ -2060,6 +2088,12 @@ export function makeHud(host: HTMLElement): Hud {
         wayTurn.set(Math.abs(turn) < 3 ? 'Ahead' : `${Math.abs(turn)}° ${turn < 0 ? 'left' : 'right'}`)
       }
       drawJet(v)
+    },
+    raid(v, dt) {
+      if (screen !== 'raid' || !W) return
+      begin(dt)
+      goalPanel.hidden = v.game.state.map
+      drawRaid({ c, W, H, s, F, text, line, tape }, v)
     },
     mission(name, sign) {
       missionName.set(name)

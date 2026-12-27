@@ -1,6 +1,7 @@
 /** All game audio. Everything except the radio voices is synthesized here, including the score. */
 import type { Cue, Nearby, RadioLine, Sound } from './contract'
 import { bytes } from './bytes'
+import { makeFoley, type Foley, type GroundCue, type Where } from './raids/foley'
 import { makeKiteVoice, makeStreet, type Kit } from './soundscape'
 import { clamp } from './util'
 
@@ -850,19 +851,69 @@ export function makeSynth(ctx: BaseAudioContext) {
     }
     return { source: static_, stop }
   }
+  /** Someone in the room: no radio, just a voice with a place and the walls around it. */
+  const near = (words: AudioBuffer, w: Nearness, t = ctx.currentTime) => {
+    const gate = gain(1, bus.voice)
+    const pan = ctx.createStereoPanner()
+    pan.pan.value = clamp(w.pan, -1, 1)
+    pan.connect(gate)
+    const cut = filter('lowpass', 15000 * (1 - w.dull) ** 2 + 700, 0.4, pan)
+    cut.connect(gain(0.16 + w.dull * 0.2, ground().room))
+    const s = ctx.createBufferSource()
+    s.buffer = words
+    s.connect(gain(1.2 * w.volume, cut))
+    s.start(t + 0.01)
+    const end = t + words.duration
+    const deep = 1 - 0.45 * clamp(w.volume)
+    musicDuck.gain.cancelScheduledValues(t)
+    musicDuck.gain.setTargetAtTime(deep, t, 0.06)
+    musicDuck.gain.setTargetAtTime(1, end, 0.35)
+    const stop = () => {
+      gate.gain.setTargetAtTime(0, ctx.currentTime, 0.02)
+      s.stop(ctx.currentTime + 0.12)
+    }
+    return { source: s, stop }
+  }
+  let feet: Foley | null = null
+  const ground = () =>
+    (feet ??= makeFoley({
+      ctx,
+      gain,
+      filter,
+      loop,
+      burst,
+      tone,
+      white,
+      pink,
+      brown,
+      crackle,
+      hits,
+      open: outdoors,
+      bed,
+    }))
   const levels = { master: 0.8, voice: 1, music: 0.6, effects: 0.9 }
   const volume = (kind: Kind, value: number, t = ctx.currentTime) =>
     (kind === 'master' ? master : bus[kind]).gain.setTargetAtTime(levels[kind] * clamp(value) ** 1.5, t, 0.03)
-  return { cue, engine, nearby, ambience, music, schedule, speak, volume }
+  return { cue, engine, nearby, ambience, music, schedule, speak, near, ground, volume }
 }
+export type Nearness = { volume: number; pan: number; dull: number }
 
-export type StrikeSound = Sound & {
+export type StrikeSound = Omit<Sound, 'say'> & {
   /** Fires when a queued line really starts, so its caption can match the voice. */
   onSpeak: ((line: RadioLine, seconds: number) => void) | null
   /** Decode the next call while the camera is moving to its first shot. */
   prepare?(line: RadioLine): void
   /** Withdraw instructions waiting for airtime when the task has already changed. */
   discardPending?(...ids: string[]): void
+  say(line: RadioLine, dry?: boolean): Promise<void>
+  /** True while anyone has the air or is waiting for it. */
+  busy(): boolean
+  /** Speech in the room, at once and over whatever else is being said. */
+  near(line: RadioLine, at: Nearness): void
+  ground(name: GroundCue, at: Where): void
+  /** Room tone, wind and rain on foot; null ends them. */
+  place(weather: string | null, snow?: boolean): void
+  feel(inside: number, gust: number): void
   /** Freezes every sound, speech included, while the game is paused. */
   pause(on: boolean): void
   /** Drops queued and current speech; its promises resolve at once. */
@@ -896,17 +947,27 @@ export function makeSound(): StrikeSound {
       void p.then((words) => {
         if (!words && cache.get(id) === p) cache.delete(id)
       })
-      if (cache.size > 16) cache.delete(cache.keys().next().value!)
+      if (cache.size > 24) cache.delete(cache.keys().next().value!)
     }
     return p
   }
-  type Job = { line: RadioLine; done: Promise<void>; finish(): void; held?: boolean; again?: boolean }
+  type Job = {
+    line: RadioLine
+    dry?: boolean
+    done: Promise<void>
+    finish(): void
+    held?: boolean
+    again?: boolean
+  }
   const queue: Job[] = []
+  const close = new Map<string, () => void>()
+  let spoken = 0
+  let silenced = 0
   let current: Job | null = null
   let stopCurrent: (() => void) | null = null
 
   /** Waits for the audio clock, or for wall time when the browser has no running audio. */
-  const wait = (seconds: number, speech: ReturnType<ReturnType<typeof makeSynth>['speak']> | null) =>
+  const wait = (seconds: number, speech: { source: AudioBufferSourceNode; stop(): void } | null) =>
     new Promise<void>((resolve) => {
       let left = seconds
       let ended = false
@@ -944,7 +1005,12 @@ export function makeSound(): StrikeSound {
     // hush() may have ended this job while its file was decoding
     if (current === job) {
       if (words) seconds = words.duration
-      const speech = synth && ctx?.state === 'running' ? synth.speak(words, seconds) : null
+      const speech =
+        synth && ctx?.state === 'running'
+          ? job.dry && words
+            ? synth.near(words, { volume: 0.86, pan: 0, dull: 0 })
+            : synth.speak(words, seconds)
+          : null
       api.onSpeak?.(job.line, seconds)
       if (queue[0] && ctx) void load(queue[0].line.id)
       await wait(seconds + 0.35, speech)
@@ -1000,13 +1066,13 @@ export function makeSound(): StrikeSound {
         void pump()
       }
     },
-    say(line) {
+    say(line, dry) {
       if (gone) return Promise.resolve()
       const same = current?.line.id === line.id ? current : queue.find((j) => j.line.id === line.id)
       if (same) return same.done
       let finish = () => {}
       const done = new Promise<void>((r) => (finish = r))
-      const job = { line, done, finish }
+      const job: Job = { line, dry, done, finish }
       // Cockpit warnings go first; everything else keeps its order.
       if (line.who === 'Warning') queue.unshift(job)
       else queue.push(job)
@@ -1021,6 +1087,34 @@ export function makeSound(): StrikeSound {
       }
       void pump()
       return done
+    },
+    busy: () => !!current || queue.length > 0,
+    near(line, at) {
+      if (gone) return
+      const turn = ++spoken
+      close.get(line.who)?.()
+      close.delete(line.who)
+      if (!ctx) return api.onSpeak?.(line, 0.9 + line.text.length * 0.058)
+      void load(line.id).then((words) => {
+        // Restarting or quitting silences what was still being read from disk.
+        if (gone || paused || turn < silenced) return
+        api.onSpeak?.(line, words?.duration ?? 0.9 + line.text.length * 0.058)
+        if (!words || ctx?.state !== 'running') return
+        const s = synth!.near(words, at)
+        close.set(line.who, s.stop)
+        s.source.onended = () => close.get(line.who) === s.stop && close.delete(line.who)
+      })
+    },
+    ground(name, at) {
+      if (ctx?.state === 'running') synth!.ground().cue(name, at)
+    },
+    place(weather, snow) {
+      if (!synth) return
+      if (weather) synth.ground().start(weather, !!snow)
+      else synth.ground().stop()
+    },
+    feel(inside, gust) {
+      if (ctx?.state === 'running') synth!.ground().feel(inside, gust)
     },
     engine(kind, throttle, speed, onboard) {
       // Silence is taken at any time: quitting from the pause menu asks while the context is still resuming.
@@ -1053,6 +1147,9 @@ export function makeSound(): StrikeSound {
       else void pump()
     },
     hush() {
+      silenced = ++spoken
+      for (const stop of close.values()) stop()
+      close.clear()
       for (const j of queue.splice(0)) j.finish()
       const job = current
       current = null

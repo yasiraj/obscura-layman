@@ -40,7 +40,10 @@ marks = json.load(open(marks_path)) if os.path.exists(marks_path) else {}
 wanted = set(sys.argv[1:])
 key = lambda l: hashlib.sha1(json.dumps([l["text"], VOICES[l["who"]], SAY, RADIO]).encode()).hexdigest()[:12]
 path = lambda l: os.path.join(OUT, l["id"] + ".m4a")
-todo = [l for l in lines if l["id"] in wanted or (not wanted and (marks.get(l["id"]) != key(l) or not os.path.exists(path(l))))]
+# Never replace a studio performance with a scratch read.
+takes = json.load(open(os.path.join(ROOT, "src/strike/raids/dialogue.json")))
+todo = [l for l in lines if l["id"] not in takes and
+        (l["id"] in wanted or (not wanted and (marks.get(l["id"]) != key(l) or not os.path.exists(path(l)))))]
 began = time.time()
 if todo:
     model = kokoro_onnx.Kokoro(f"{TTS}/models/kokoro-v1.0.onnx", f"{TTS}/voices/voices-v1.0.bin")

@@ -24,11 +24,18 @@ import {
 } from './dispatch'
 import { brief, beatName } from './rules'
 
+import { actOf, arsenal, chapters, raidFor, raids } from '../raids/campaign'
+import { passage } from '../raids/record'
+import type { Equipment } from '../raids/art'
+
+const stills = import.meta.glob<string>('../assets/passage/*.webp', { eager: true, import: 'default' })
+export const raidPicture = (id?: string) => stills['../assets/passage/' + raidFor(id).id + '.webp']
 const images = import.meta.glob<string>('../assets/meridian/*.webp', { eager: true, import: 'default' })
 const art = (id: string) => images['../assets/meridian/' + id + '.webp']
 export const cityPicture = (id?: string) => (id ? art(id) : undefined)
 const views = {
   campaign: 'Campaign',
+  ground: 'False Passage',
   dispatch: 'Dispatch',
   mission: 'Original missions',
   free: 'Free play',
@@ -157,7 +164,8 @@ export function makeHangar({
   }
   function show(tab: View) {
     view = tab
-    if (tab === 'campaign' || tab === 'dispatch' || tab === 'mission' || tab === 'free') settings.mode = tab
+    if (tab === 'campaign' || tab === 'dispatch' || tab === 'mission' || tab === 'free' || tab === 'ground')
+      settings.mode = tab
     detail = false
     render()
   }
@@ -348,6 +356,101 @@ export function makeHangar({
         div('mr-two', div('mr-choices', div('mr-panorama', image, info), picks), panel),
       ),
     )
+  }
+  /** False Passage: twelve linked missions on foot. */
+  function ground() {
+    const panel = div('mr-dispatch ds-brief')
+    const list = div('ds-list gp-list')
+    list.setAttribute('aria-label', 'False Passage missions')
+    const rows = new Map<string, HTMLButtonElement>()
+    const describe = (id: string) => {
+      const raid = raidFor(id)
+      const n = raids.indexOf(raid)
+      if (settings.raid !== raid.id) delete settings.gear
+      settings.raid = raid.id
+      settings.gear ??= raid.gear
+      for (const [key, row] of rows) setSelected(row, key === raid.id)
+      const record = passage.data.best[raid.id]
+      const image = el('img', 'mr-photo')
+      image.alt = ''
+      image.draggable = false
+      const still = raidPicture(raid.id)
+      if (still) image.src = still
+      const words = text(arsenal[settings.gear].description)
+      const stats = div(
+        'mr-statrow',
+        span('', 'Day ' + raid.day + '  ·  ' + raid.time),
+        span('', cap(raid.weather)),
+        span('', raid.orders.length + ' objectives'),
+      )
+      if (record)
+        stats.append(span('ds-best', 'Best  ' + record.rating + '  ·  ' + record.score.toLocaleString('en-GB')))
+      panel.replaceChildren(
+        div(
+          'mr-panorama ds-picture',
+          image,
+          div('mr-chapter-data', label(raid.place), el('h2', 'mr-subhead', raid.name)),
+        ),
+        div(
+          'ds-body',
+          stats,
+          // What the last mission turned up explains why the team is here.
+          ...(n ? [el('p', 'mr-text gp-link', raids[n - 1].link)] : []),
+          text(raid.note),
+          div('mr-orders', label('Orders'), ...raid.orders.map((o) => text(o.task + '.  ' + o.detail))),
+          options(
+            'Main weapon',
+            (['carbine', 'compact'] as const).map((k) => [k, arsenal[k].name] as const),
+            settings.gear as Exclude<Equipment, 'sidearm'>,
+            (v) => {
+              settings.gear = v
+              words.textContent = arsenal[v].description
+            },
+          ),
+          words,
+          difficulty(),
+          launch('Start mission'),
+        ),
+      )
+    }
+    raids.forEach((raid, i) => {
+      if (i % 4 === 0) list.append(div('gp-act', label('Part ' + (actOf(i) + 1)), span('', chapters[actOf(i)])))
+      const record = passage.data.best[raid.id]
+      const row = action(
+        'ds-row',
+        () => {
+          passage.select(raid.id)
+          describe(raid.id)
+        },
+        span('mr-number', number(i + 1)),
+        span('ds-name', raid.name),
+        span('ds-city', raid.place),
+        record ? span('mr-rating', record.rating) : chevron(true),
+      )
+      row.onkeydown = (e) => {
+        if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+        e.preventDefault()
+        const next = raids[(i + (e.key === 'ArrowDown' ? 1 : -1) + raids.length) % raids.length]
+        rows.get(next.id)?.focus()
+        rows.get(next.id)?.click()
+      }
+      rows.set(raid.id, row)
+      list.append(row)
+    })
+    const count = raids.filter((r) => passage.data.best[r.id]).length
+    const side = div(
+      'mr-choices ds-choices gp-choices',
+      div('ds-top', heading('False Passage'), span('mr-counter', count + ' / ' + raids.length + ' complete')),
+      text(
+        'You are Rook, first through the door. Mace covers you and Watch talks you in. A missing harbour shift leads to a train full of people nobody has reported gone.',
+      ),
+      list,
+    )
+    describe(raidFor(settings.raid ?? passage.data.focus).id)
+    content.append(div('mr-page ds-page', div('mr-two ds-grid', side, panel)))
+    const active = rows.get(settings.raid!)
+    if (active && active.offsetTop + active.offsetHeight > list.clientHeight)
+      list.scrollTop = active.offsetTop - list.clientHeight / 2
   }
   let shift: Shift = readShift(settings.dispatch) ?? {
     city: 'caldera',
@@ -976,6 +1079,7 @@ export function makeHangar({
       if (detail) detailView(op)
       else overview(op)
     } else if (view === 'dispatch') dispatch()
+    else if (view === 'ground') ground()
     else if (view === 'free') albumOpen ? gallery() : free()
     else if (view === 'mission') original()
     else if (view === 'controls') content.append(div('mr-page', heading('Controls'), controls))
@@ -1006,6 +1110,8 @@ export function makeHangar({
     },
     refresh() {
       settings.operation = campaignBook.data.focus
+      if (settings.raid !== passage.data.focus) delete settings.gear
+      settings.raid = passage.data.focus
       if (!settings.dispatch || settings.dispatch.startsWith('dispatch-'))
         settings.dispatch = dispatchBook.data.focus
       view = settings.mode
