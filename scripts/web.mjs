@@ -7,11 +7,11 @@ import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 const site = 'output/operation-breakwater'
 const clips = [
-  ['Asteria-Matched-Views', 5600],
-  ['Helios-07-Satellite', 3500],
-  ['Skylark-04-Drone', 3650],
-  ['Skylark-04-External', 3650],
-  ['Asteria-Range-04', 3650],
+  ['Asteria-Matched-Views', 4650],
+  ['Helios-07-Satellite', 2900],
+  ['Skylark-04-Drone', 3000],
+  ['Skylark-04-External', 3000],
+  ['Asteria-Range-04', 3000],
 ]
 const absent = []
 for (const [name] of clips) {
@@ -81,7 +81,7 @@ try {
         '-threads',
         '3',
         '-preset',
-        'slow',
+        'veryslow',
         '-pix_fmt',
         'yuv420p',
         '-b:v',
